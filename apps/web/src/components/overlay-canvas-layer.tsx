@@ -477,7 +477,7 @@ export function OverlayCanvasLayer(props: OverlayCanvasLayerProps) {
       const inspectorMaxHeight = inspectorCapacityPx(inspectorTop, bottomSafeTop);
       const availableHeight = Math.max(0, canvasBounds.bottom - top - OVERLAY_TOOLBAR_AVAILABLE_HEIGHT_BOTTOM_INSET);
       const safeAvailableHeight = Math.max(0, bottomSafeTop - top - OVERLAY_TOOLBAR_AVAILABLE_HEIGHT_BOTTOM_INSET);
-      const needsSheet = inspectorMaxHeight < 160;
+      const needsSheet = inspectorMaxHeight < (shortLandscape ? OVERLAY_TOOLBAR_SHORT_LANDSCAPE_PRIMARY_ROW_HEIGHT : 160);
       const sheetBaseTop = canvasBounds.top + Math.max(headerInset, viewportY, 0) + 8;
       const sheetWidth = Math.min(400, viewportWidth - 16);
       const sheetLeft = canvasBounds.left + Math.max(8, viewportX);

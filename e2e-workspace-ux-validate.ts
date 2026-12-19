@@ -5078,6 +5078,8 @@ async function expectThemeContract(page: Page): Promise<void> {
   await page.locator('html[data-theme="dark"]').waitFor({ state: 'attached', timeout: 5_000 });
   await page.reload({ waitUntil: 'domcontentloaded' });
   assert(await page.evaluate(() => window.localStorage.getItem('arielcharts.theme.v1')) === 'system', 'System theme preference did not persist across reload.');
+  await waitForWorkspaceProviderSync(page);
+  await expect(page.getByTestId('diagram-canvas'), 'System dark canvas after reload').toHaveCSS('background-color', 'rgb(0, 0, 0)');
   await selectThemePreference(page, 'system');
 }
 
@@ -5497,8 +5499,9 @@ async function expectFlatChrome(page: Page): Promise<void> {
 }
 
 async function expectUnstyledNodesUseNeutralThemeColors(page: Page): Promise<void> {
-  await replaceSource(page, FLOWCHART_FIXTURE);
-  await waitForSource(page, FLOWCHART_FIXTURE);
+  const labeled = FLOWCHART_FIXTURE.replace('--> Gateway', '-->|Route| Gateway');
+  await replaceSource(page, labeled);
+  await waitForSource(page, labeled);
   await waitForCanvas(page, 'flowchart');
   await waitForFlowchartFixtureRender(page);
   await page.locator('.react-flow__edge-path').first().waitFor({ state: 'attached', timeout: 15_000 });
@@ -5550,9 +5553,14 @@ async function expectUnstyledNodesUseNeutralThemeColors(page: Page): Promise<voi
     assertContrastAtLeast(value.arrow, value.canvas, 3, `${theme} unselected arrow fallback`);
   };
   const light = await colors();
+  assertExactColor(light.canvas, 'rgb(249, 249, 244)', 'Light canvas');
+  const labelSurface = page.locator('.diagram-reactflow-layer .react-flow__edge-textbg');
+  await expect(labelSurface).toHaveCSS('fill', 'rgb(228, 228, 221)');
   assertFallbacks('Light', light);
   await selectThemePreference(page, 'dark');
   const dark = await colors();
+  assertExactColor(dark.canvas, 'rgb(0, 0, 0)', 'Dark canvas');
+  await expect(labelSurface).toHaveCSS('fill', dark.canvas);
   assertFallbacks('Dark', dark);
   assert(light.background !== dark.background && light.text !== dark.text, `Unstyled nodes did not adopt theme-neutral colors: light=${JSON.stringify(light)} dark=${JSON.stringify(dark)}.`);
   await selectThemePreference(page, 'light');
@@ -6004,24 +6012,16 @@ async function expectResponsiveControls(page: Page, label: string, diagramName: 
     await page.getByTestId('source-flyout').waitFor({ state: 'detached', timeout: 15_000 });
   }
   if (label === 'mobile-320') {
-    const topbarOverflow = page.getByTestId('topbar-collaborator-overflow');
-    const footerOverflow = page.getByTestId('footer-collaborator-overflow');
-    await expect.poll(async () => Number((await topbarOverflow.textContent())?.slice(1) ?? '0'), {
-      message: 'mobile-320 did not expose an overflow indicator for four or more topbar collaborators.',
-      timeout: 15_000,
-    }).toBeGreaterThan(0);
-    await expect.poll(async () => Number((await footerOverflow.textContent())?.slice(1) ?? '0'), {
-      message: 'mobile-320 did not expose an overflow indicator for four or more footer collaborators.',
-      timeout: 15_000,
-    }).toBeGreaterThan(0);
-    for (const [target, targetLabel] of [
-      [topbarOverflow, 'topbar collaborator overflow'],
-      [footerOverflow, 'footer collaborator overflow'],
-    ] as const) {
-      await target.waitFor({ state: 'visible', timeout: 15_000 });
-      assert(/^\d+ more collaborators$/u.test(await target.getAttribute('aria-label') ?? ''),
-        `${label} ${targetLabel} must expose its hidden collaborator count to assistive technology.`);
-    }
+    const presence = page.getByRole('group', { name: 'Session presence' });
+    await expect(presence).toHaveCount(1);
+    await expect.poll(async () => (await presenceSignature(page)).length, { timeout: 15_000 }).toBeGreaterThan(3);
+    await expect(presence.getByRole('img')).toHaveCount(3);
+    const hidden = (await presenceSignature(page)).length - 3;
+    const overflow = presence.getByTestId('footer-collaborator-overflow');
+    await expect(overflow).toHaveText(`+${hidden}`);
+    await expect(overflow).toHaveAccessibleName(`${hidden} more collaborator${hidden === 1 ? '' : 's'}`);
+    await assertContainedInViewport(page, overflow, `${label} collaborator overflow`);
+    await assertHitTarget(page, overflow, `${label} collaborator overflow clear of save status`);
   }
   const settingsTrigger = page.getByTestId(SETTINGS_TRIGGER_TEST_ID);
   await assertHitTarget(page, settingsTrigger, `${label} workspace settings trigger`);
@@ -6140,6 +6140,27 @@ async function expectSelectedContextSemanticEditorLane(page: Page, label: string
   await expect(topInput).toHaveValue(`${initialTreemapValue}${treemapDraftSuffix}`);
   await topInput.fill(initialTreemapValue);
   await expect(topInput).toHaveValue(initialTreemapValue);
+  for (const [width, source, actionName] of [[568, BLOCK_DIAGRAM_FIXTURE, 'Add link'], [720, C4_DIAGRAM_FIXTURE, 'Add relationship']] as const) {
+    await page.setViewportSize({ width, height: 320 });
+    await replaceSource(page, source);
+    await waitForSource(page, source);
+    await closeFlyout(page, 'source');
+    const pair = page.locator('[data-workspace-paired-panels][data-stacked="true"]');
+    const action = pair.getByRole('button', { name: actionName, exact: true });
+    await action.focus();
+    await scrollErControlIntoView(action);
+    await expect.poll(async () => {
+      const [tools, editor, button, camera] = await Promise.all([
+        page.locator('.overlay-icon-toolbar[data-tools-expanded="true"]').boundingBox(), pair.boundingBox(),
+        action.boundingBox(), page.getByTestId('canvas-controls-toolbar').boundingBox(),
+      ]);
+      return !!tools && !!editor && !!button && !!camera && editor.y >= tools.y + tools.height
+        && button.y >= editor.y && button.y + button.height <= editor.y + editor.height
+        && editor.y + editor.height <= camera.y;
+    }, { message: `${width}×320 must expose the entire ${actionName} target between toolbars.` }).toBe(true);
+    await centerHitPoint(page, action, `${width}×320 ${actionName}`);
+  }
+  await page.setViewportSize(MOBILE_LANDSCAPE_VIEWPORT);
   await replaceSource(page, FLOWCHART_FIXTURE);
   await waitForSource(page, FLOWCHART_FIXTURE);
   await closeFlyout(page, 'source');
@@ -6461,6 +6482,10 @@ H,I,1`;
   await waitForSemanticMode(page, "Cynefin · editable · form");
   await closeFlyout(page, "source");
   const cynefinPanel = page.getByTestId("cynefin-editor-controls");
+  const cynefinTab = (await mcp.getSession(sessionId)).diagrams.find((tab) => tab.name === diagramName);
+  assert(cynefinTab, `${label} Cynefin tab not found.`);
+  const readCynefin = async () => (await mcp.readDiagram(sessionId, cynefinTab.id)).mermaidText;
+  await expect.poll(readCynefin, { timeout: 15_000 }).toBe(CYNEFIN_DIAGRAM_FIXTURE);
   await assertContainedInViewport(
     page,
     cynefinPanel,
@@ -6517,6 +6542,22 @@ H,I,1`;
     `${label} Cynefin mutation-error coexistence`,
   );
   await expect(cynefinTransitionLabel).toHaveValue("Mobile transition");
+  await expect(cynefinPanel.getByLabel('New Cynefin transition target')).toHaveValue('complex');
+  expect(await readCynefin()).toBe(CYNEFIN_DIAGRAM_FIXTURE);
+  const beforeRecovery = page.viewportSize();
+  if (label === 'mobile-320') await page.setViewportSize({ width: 320, height: 720 });
+  const expandedTools = page.locator('.overlay-icon-toolbar[data-tools-expanded="true"]');
+  await expect(expandedTools).toBeVisible();
+  await expect(cynefinBanner).toBeVisible();
+  await expect.poll(async () => {
+    const [tools, panel, camera] = await Promise.all([
+      expandedTools.boundingBox(), cynefinPanel.boundingBox(), page.getByTestId('canvas-controls-toolbar').boundingBox(),
+    ]);
+    return !!tools && !!panel && !!camera && panel.y >= tools.y + tools.height && panel.y + panel.height <= camera.y;
+  }, { message: `${label} Cynefin recovery panel must clear both toolbars.` }).toBe(true);
+  const canvas = page.getByTestId('diagram-canvas');
+  await expect(canvas).toHaveCSS('touch-action', 'none');
+  await expect(canvas).toHaveJSProperty('scrollTop', 0);
   await cynefinPanel
     .getByLabel("New Cynefin transition target")
     .selectOption("clear");
@@ -6526,6 +6567,8 @@ H,I,1`;
     `${label} Cynefin valid recovery`,
   );
   await cynefinBanner.waitFor({ state: "detached", timeout: 15_000 });
+  await expect.poll(readCynefin, { timeout: 15_000 }).toBe(`${CYNEFIN_DIAGRAM_FIXTURE}\n  complex --> clear : "Mobile transition"`);
+  if (label === 'mobile-320' && beforeRecovery) await page.setViewportSize(beforeRecovery);
   const mobileTransitionDelete = cynefinPanel.getByLabel(
     "Delete Cynefin transition Complex to Clear Mobile transition",
   );
@@ -8782,6 +8825,14 @@ async function validateWorkspaceUx(): Promise<void> {
         assert(responsiveMain, `${label} fixture room did not create its Main diagram.`);
         await mcp.writeLatest(sessionId, responsiveMain.id, FLOWCHART_FIXTURE, `${label} fixture seed`);
         await seedResponsiveCatalog(mcp, sessionId);
+        if (slice === 'mobile-320') {
+          // Recreate the desktop, tablet and phone peers present in the full run.
+          for (const peerViewport of [DESKTOP_VIEWPORT, TABLET_VIEWPORT, MOBILE_VIEWPORT]) {
+            const { page: peer } = await browser.newPage(peerViewport);
+            await visitWorkspace(peer, baseUrl, sessionId, room.roomKey);
+            await waitForWorkspaceProviderSync(peer);
+          }
+        }
         const { context, page: responsivePage } = await browser.newPage(viewport, PHONE_CONTEXT_OPTIONS);
         try {
           await visitWorkspace(responsivePage, baseUrl, sessionId, room.roomKey);

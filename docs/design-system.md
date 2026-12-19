@@ -8,7 +8,9 @@ token file or component inventory alone establishes adoption.
 
 ## Direction and ownership
 
-Preserve the warm-neutral whiteboard and chalkboard palette, rounded sans,
+Use a warm whiteboard in light mode and pure black (`#000000`) for the page,
+canvas and Mermaid background in dark mode. Reserve dark grays for raised
+controls and diagram objects. Preserve authored colors, rounded sans, the
 Mermaid-first expanding toolbar pill, contextual menus, and canvas-first shell.
 Keep Next.js, native React controls, CodeMirror, Mermaid, React Flow, and the
 existing source/scene authorities. Do not introduce a framework migration or a
@@ -204,9 +206,10 @@ scope. Deleting narration does not authorize deleting useful facts or controls.
    no reserved error height exists when there is no error. Deduplicate the same
    failure without hiding independent failures.
 4. Family panels and inspector have `min-height: 0`, bounded scroll, and a usable
-   body. In short landscape, use compact shell actions and a bounded overlay
-   panel above the footer rather than an unusable clipped slice. The close
-   control and final record/layer/ink action must remain reachable.
+   body. In short landscape, let the diagram strip and workspace actions share
+   one row when needed. A full touch target must fit between expanded tools
+   and camera controls. Keep More, Close and the final record/layer/ink action
+   reachable without collapsing the tools first.
 5. Passive guidance uses the free canvas lane, including expanded tools and the
    inspector. Suppress it when it cannot fit without covering work or controls;
    creation and Source remain available elsewhere.

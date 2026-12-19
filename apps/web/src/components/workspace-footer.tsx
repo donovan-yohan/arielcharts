@@ -2,18 +2,22 @@ import React from 'react';
 import type { Participant } from '@arielcharts/shared';
 import { Activity, ChevronDown } from 'lucide-react';
 
-export const COMPACT_COLLABORATOR_LIMIT = 3;
+const COMPACT_COLLABORATOR_LIMIT = 3;
 
 export function getCompactCollaboratorOverflowCount(participantCount: number): number {
   return Math.max(0, participantCount - COMPACT_COLLABORATOR_LIMIT);
 }
 
+function initials(displayName: string): string {
+  const [first, second] = displayName.split(/[^a-zA-Z0-9]+/).filter(Boolean);
+  if (!first) return '??';
+  return (second ? first.charAt(0) + second.charAt(0) : first.slice(0, 2)).toUpperCase();
+}
+
 interface WorkspaceFooterProps {
   activityCount: number;
   activityOpen: boolean;
-  activityStatusLabel: string;
   connectionState: 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
-  getAvatarText: (participant: Participant) => string;
   getParticipantName: (participant: Participant) => string;
   isLocalWorkspace?: boolean;
   onActivityToggle: (origin: HTMLButtonElement) => void;
@@ -24,9 +28,7 @@ interface WorkspaceFooterProps {
 export function WorkspaceFooter({
   activityCount,
   activityOpen,
-  activityStatusLabel,
   connectionState,
-  getAvatarText,
   getParticipantName,
   isLocalWorkspace = false,
   onActivityToggle,
@@ -48,20 +50,24 @@ export function WorkspaceFooter({
           onClick={(event) => { onActivityToggle(event.currentTarget); }}
           type="button"
         ><Activity aria-hidden="true" size={15} /><span>{isLocalWorkspace ? 'Activity' : 'Activity and history'}</span><b>{activityCount}</b><ChevronDown aria-hidden="true" size={14} /></button>
-        {!isLocalWorkspace ? <span className="workspace-collaborator-count">{activityStatusLabel}</span> : null}
-        {!isLocalWorkspace ? <div aria-label="Active collaborators" className="workspace-footer-avatars">
-          {participants.map((participant) => (
-            <span
-              aria-label={`${getParticipantName(participant)}, ${participant.type}`}
-              className={`workspace-footer-avatar workspace-footer-avatar-${participant.type}`}
-              key={`${participant.name}-${participant.type}-footer`}
-              style={{ backgroundColor: participant.type === 'agent' ? 'var(--agent-badge)' : participant.color }}
-              title={getParticipantName(participant)}
-            >{getAvatarText(participant)}</span>
-          ))}
+        {!isLocalWorkspace ? <div aria-label="Session presence" className="workspace-footer-avatars" data-testid="presence-bar" role="group">
+          {participants.map((participant) => {
+            const name = getParticipantName(participant);
+            return (
+              <span
+                aria-label={`${name}, ${participant.type}`}
+                className={`workspace-footer-avatar workspace-footer-avatar-${participant.type}`}
+                key={`${participant.name}-${participant.type}`}
+                role="img"
+                style={participant.type === 'human' ? { backgroundColor: participant.color } : undefined}
+                title={name}
+              >{participant.type === 'agent' ? 'AI' : initials(name)}</span>
+            );
+          })}
           {overflowCollaboratorCount > 0 ? (
-            <span aria-label={`${overflowCollaboratorCount} more collaborators`} className="workspace-collaborator-overflow" data-testid="footer-collaborator-overflow">+{overflowCollaboratorCount}</span>
+            <span aria-label={`${overflowCollaboratorCount} more collaborator${overflowCollaboratorCount === 1 ? '' : 's'}`} className="workspace-collaborator-overflow" data-testid="footer-collaborator-overflow" role="note">+{overflowCollaboratorCount}</span>
           ) : null}
+          <span className="workspace-collaborator-count">{participants.length} collaborator{participants.length === 1 ? '' : 's'}</span>
         </div> : null}
       </div>
       <div aria-label={saveStatusLabel} aria-live="polite" className="workspace-save-status" data-testid="live-save-status">

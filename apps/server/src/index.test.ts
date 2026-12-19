@@ -460,7 +460,7 @@ describe('server integration', () => {
       socket.once('open', resolve);
       socket.once('error', reject);
     });
-    const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+    const closed = new Promise<number>((resolve) => socket.once('close', resolve));
     const rotate = await fetch(`http://127.0.0.1:${port}/api/rooms/abc123de/rotate`, {
       method: 'POST',
       headers: { origin: 'http://allowed.test', cookie: oldCookie },
@@ -468,7 +468,7 @@ describe('server integration', () => {
     expect(rotate.status).toBe(200);
     const rotated = await rotate.json() as { room_key: string };
     const newCookie = rotate.headers.get('set-cookie')!.split(';')[0]!;
-    await closed;
+    await expect(closed).resolves.toBe(1008);
     await expect(fetch(accessUrl, { headers: { origin: 'http://allowed.test', cookie: oldCookie } })).resolves.toMatchObject({ status: 401 });
     await expect(fetch(accessUrl, { headers: { origin: 'http://allowed.test', cookie: newCookie } })).resolves.toMatchObject({ status: 204 });
     expect((await mcpRequest({ id: 900, method: 'server/discover', authorization: `Bearer abc123de.${roomKey}` })).status).toBe(401);

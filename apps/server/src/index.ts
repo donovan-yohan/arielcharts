@@ -306,7 +306,7 @@ export function createApp(env = loadServerEnv()) {
       try {
         const authorized = await roomAccess.authenticateBrowserCookie(rotateSessionId, request);
         const grant = await roomAccess.rotate(rotateSessionId, authorized.accessVersion);
-        await websocketServer.closeRoom(rotateSessionId, grant.record.accessVersion);
+        websocketServer.closeRoom(rotateSessionId, grant.record.accessVersion);
         sendJson(response, 200, { room_key: grant.roomKey }, {
           ...corsHeaders,
           ...roomAccess.browserCookieHeaders(rotateSessionId, grant.record.accessVersion),

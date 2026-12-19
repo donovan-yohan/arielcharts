@@ -1236,27 +1236,35 @@ code {
   flex: 1 1 100%;
 }
 
+.workspace-onboarding-lane {
+  position: absolute;
+  inset: max(16px, var(--overlay-toolbar-safe-top, 0px)) 16px 80px;
+  z-index: 18;
+  pointer-events: none;
+  container: onboarding / size;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+}
+
 .workspace-onboarding {
+  pointer-events: auto;
   background: color-mix(in srgb, var(--control-surface) 96%, transparent);
   border: 1px solid var(--control-border);
   border-radius: 14px;
   box-shadow: 0 12px 30px color-mix(in srgb, #000 20%, transparent);
   display: grid;
   gap: 12px;
-  left: 50%;
-  /* Center within the free band below the measured overlay-toolbar lane and
-     cap the card to that band, so an expanded More lane can never cover it
-     even when the band is shorter than the card. When no toolbar is mounted,
-     keep a small top gutter. */
-  top: calc(var(--overlay-toolbar-safe-top, 16px) + (100% - var(--overlay-toolbar-safe-top, 16px) - 80px) / 2);
-  max-height: calc(100% - max(16px, var(--overlay-toolbar-safe-top, 0px)) - 80px);
+  max-height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  max-width: min(370px, calc(100% - 32px));
+  scrollbar-width: thin;
+  width: min(370px, 100%);
   padding: 14px;
-  position: absolute;
-  transform: translate(-50%, -50%);
-  z-index: 18;
+}
+
+@container onboarding (height < 80px) {
+  .workspace-onboarding { display: none; }
 }
 
 .workspace-onboarding-heading {
@@ -1346,17 +1354,6 @@ code {
   margin: 0;
 }
 
-@media (max-height: 500px) {
-  .workspace-onboarding {
-    /* Short viewports: center within the free band between the measured
-       overlay toolbar lane and the bottom camera-control reserve. */
-    max-height: calc(100% - max(16px, var(--overlay-toolbar-safe-top, 0px)) - 80px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-    top: calc(max(16px, var(--overlay-toolbar-safe-top, 0px)) + (100% - max(16px, var(--overlay-toolbar-safe-top, 0px)) - 80px) / 2);
-  }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .workspace-onboarding,
@@ -1586,15 +1583,13 @@ code {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .workspace-onboarding-lane {
+    inset: max(76px, var(--overlay-toolbar-safe-top, 0px)) 8px 124px;
+    place-items: start;
+  }
+
   .workspace-onboarding {
-    left: 8px;
-    max-height: calc(100% - max(76px, var(--overlay-toolbar-safe-top, 0px)) - 124px);
-    max-width: calc(100% - 16px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
     padding: 12px;
-    top: max(76px, var(--overlay-toolbar-safe-top, 0px));
-    transform: none;
   }
 
   .workspace-onboarding-actions {

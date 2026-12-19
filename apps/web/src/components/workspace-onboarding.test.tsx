@@ -135,24 +135,34 @@ describe('workspace onboarding', () => {
     const css = readFileSync('src/app/globals.css', 'utf8');
     expect(css).toContain('.workspace-onboarding-close');
     expect(css).toContain('min-height: 44px;');
-    expect(css).toContain('@media (max-height: 500px)');
+    expect(css).toContain('@container onboarding (height < 80px)');
     expect(css).toContain('overscroll-behavior: contain;');
+    expect(css).not.toContain('canvas-toolbar-shortcut');
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');
     expect(css).toContain('.workspace-onboarding * { scroll-behavior: auto !important; transition: none !important; }');
     expect(css).toContain('@media (forced-colors: active)');
     expect(css).toContain('background: Canvas; border-color: CanvasText; color: CanvasText; forced-color-adjust: none;');
   });
 
-  it('centers the card over the diagram pane and constrains it against the full pane height', () => {
-    const css = readFileSync('src/app/globals.css', 'utf8');
-    const onboardingCss = css.slice(css.indexOf('.workspace-onboarding {'));
-    // The card centers within the free band below the measured overlay-toolbar
-    // lane, so an expanded More lane can never cover it.
-    expect(onboardingCss).toMatch(/\.workspace-onboarding\s*\{[^}]*left:\s*50%;[^}]*top:\s*calc\(var\(--overlay-toolbar-safe-top, 16px\) \+ \(100% - var\(--overlay-toolbar-safe-top, 16px\) - 80px\) \/ 2\);[^}]*transform:\s*translate\(-50%,\s*-50%\);[^}]*z-index:\s*18;/u);
-    expect(onboardingCss).toMatch(/max-width:\s*min\(370px,\s*calc\(100% - 32px\)\);/u);
-    const shortViewportCss = css.slice(css.indexOf('@media (max-height: 500px)'), css.indexOf('@media (prefers-reduced-motion: reduce)'));
-    expect(shortViewportCss).toMatch(/\.workspace-onboarding\s*\{[^}]*max-height:\s*calc\(100% - max\(16px,\s*var\(--overlay-toolbar-safe-top, 0px\)\) - 80px\);[^}]*overflow-y:\s*auto;/u);
-    expect(shortViewportCss).toMatch(/top:\s*calc\(max\(16px,\s*var\(--overlay-toolbar-safe-top, 0px\)\) \+ \(100% - max\(16px,\s*var\(--overlay-toolbar-safe-top, 0px\)\) - 80px\) \/ 2\);/u);
-    expect(css).not.toContain('canvas-toolbar-shortcut');
+  it('does not dismiss a starter hidden for lack of room when Escape is pressed', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const onClose = vi.fn();
+    await act(async () => root.render(<WorkspaceOnboarding
+      onAddStickyNote={vi.fn()}
+      onBrowseTemplates={vi.fn()}
+      onClose={onClose}
+      onDraw={vi.fn()}
+      onStartTemplate={vi.fn()}
+    />));
+    const starter = host.querySelector('aside')!;
+    starter.style.display = 'none';
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(onClose).not.toHaveBeenCalled();
+    starter.style.removeProperty('display');
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
   });
 });

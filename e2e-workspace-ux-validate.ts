@@ -3795,7 +3795,8 @@ async function assertNormalMobileOverlayToolbar(page: Page, label: string): Prom
       && bounds.top >= railBounds.top && bounds.bottom <= railBounds.bottom
       && hit instanceof Node && button.contains(hit);
   });
-  for (let attempt = 0; attempt < 2 && !await lastAnnotateToolVisible(); attempt += 1) {
+  const swipeBudget = Math.ceil((beforeScroll.scrollWidth - beforeScroll.clientWidth - beforeScroll.scrollLeft) / 44);
+  for (let attempt = 0; attempt < swipeBudget && !await lastAnnotateToolVisible(); attempt += 1) {
     const beforeAttemptScroll = await annotateTools.evaluate((element) => element.scrollLeft);
     const railBounds = await annotateTools.boundingBox();
     assert(railBounds && railBounds.width >= 88 && railBounds.height >= 44,
@@ -3840,12 +3841,17 @@ async function assertNormalMobileOverlayToolbar(page: Page, label: string): Prom
     } finally {
       await session.detach();
     }
-    await annotateTools.evaluate(() => new Promise<void>((resolve) => window.setTimeout(resolve, 100)));
-    await expect(swipeTool).toHaveAttribute('aria-pressed', 'false');
-    await expect.poll(() => annotateTools.evaluate((element) => element.scrollLeft), {
-      message: `${label} annotate toolbar swipe did not settle to a new scroll position.`,
+    await expect.poll(() => annotateTools.evaluate(async (rail, from) => {
+      const beforeFrame = rail.scrollLeft;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const advance = rail.scrollLeft - from;
+      const remaining = rail.scrollWidth - rail.clientWidth - from;
+      return beforeFrame === rail.scrollLeft && advance >= Math.min(44, remaining);
+    }, beforeAttemptScroll), {
+      message: `${label} annotate swipe ${attempt + 1} must settle at least one tool farther along or reach the end.`,
       timeout: 5_000,
-    }).toBeGreaterThan(beforeAttemptScroll);
+    }).toBe(true);
+    await expect(swipeTool).toHaveAttribute('aria-pressed', 'false');
   }
   await expect.poll(lastAnnotateToolVisible, {
     message: `${label} annotate toolbar last tool remained clipped after trusted touch swipes: ${JSON.stringify(beforeScroll)}.`,
@@ -6639,257 +6645,7 @@ H,I,1`;
     overlayToggle,
     `${label} closed overlay toggle after Cynefin panel scroll`,
   );
-  await resetFixedWorkspaceOrigin(page, `${label} Treemap`);
-  const responsiveTreemap = `treemap-beta\n  "Portfolio"\n${Array.from({ length: 10 }, (_, index) => `    "Leaf ${index}": ${index + 1}`).join("\n")}`;
-  await replaceSource(page, responsiveTreemap);
-  await waitForSource(page, responsiveTreemap);
-  await waitForSemanticMode(page, "Treemap · editable · form");
-  await closeFlyout(page, "source");
-  const treemapPanel = page.getByTestId("treemap-editor-controls");
-  await treemapPanel.waitFor({ state: "visible", timeout: 15_000 });
-  await resetFixedWorkspaceOrigin(page, `${label} Treemap visible panel`);
-  await assertContainedInViewport(
-    page,
-    treemapPanel,
-    `${label} Treemap semantic panel`,
-  );
-  const treemapGeometry = await treemapPanel.evaluate((element) => ({
-    clientHeight: element.clientHeight,
-    scrollHeight: element.scrollHeight,
-  }));
-  assert(
-    treemapGeometry.scrollHeight > treemapGeometry.clientHeight,
-    `${label} Treemap panel did not provide internal scrolling: ${JSON.stringify(treemapGeometry)}.`,
-  );
-  const treemapAdd = treemapPanel.getByRole("button", {
-    name: "Add node",
-    exact: true,
-  });
-  await scrollErControlIntoView(treemapAdd);
-  await assertTouchTarget(
-    page,
-    treemapAdd,
-    `${label} Treemap add-node control`,
-  );
-  await treemapAdd.focus();
-  assert(
-    await treemapAdd.evaluate((element) => document.activeElement === element),
-    `${label} Treemap add node was not keyboard focusable.`,
-  );
-  const lastTreemapDelete = treemapForm(treemapPanel, [
-    "Portfolio",
-    "Leaf 9",
-  ]).getByLabel(
-    `Delete ${treemapControlLabel(["Portfolio", "Leaf 9"])} subtree containing 1 node`,
-  );
-  await scrollErControlIntoView(lastTreemapDelete);
-  await assertTouchTarget(
-    page,
-    lastTreemapDelete,
-    `${label} Treemap scrolled-last delete control`,
-  );
-  await treemapPanel.getByLabel("New Treemap node label").fill("Mobile");
-  await treemapPanel.getByLabel("New Treemap node value").fill("11");
-  await assertAndClickBoardControl(
-    page,
-    treemapAdd,
-    `${label} Treemap real mutation`,
-  );
-  const treemapAdded = `${responsiveTreemap}\n    "Mobile": 11`;
-  await ensureSourceFlyoutOpen(page);
-  await expect
-    .poll(() => canonicalSource(page), { timeout: 15_000 })
-    .toBe(treemapAdded);
-  await closeFlyout(page, "source");
-  const leafZero = treemapForm(treemapPanel, ["Portfolio", "Leaf 0"]);
-  const leafZeroValue = leafZero.getByLabel(
-    `${treemapControlLabel(["Portfolio", "Leaf 0"])} value`,
-  );
-  await scrollErControlIntoView(leafZeroValue);
-  await leafZeroValue.fill("-1");
-  await assertAndClickBoardControl(
-    page,
-    leafZero.getByRole("button", { name: "Save", exact: true }),
-    `${label} Treemap invalid numeric no-write`,
-  );
-  const treemapError = treemapPanel.getByRole("alert");
-  const responsiveTreemapBanner = treemapError;
-  await expect(treemapError).toHaveText(
-    "Treemap values must be finite numbers greater than zero.",
-  );
-  await expect(responsiveTreemapBanner).toContainText(
-    "Treemap values must be finite numbers greater than zero.",
-  );
-  await assertClosedOverlayToggleBesideError(
-    page,
-    responsiveTreemapBanner,
-    `${label} Treemap mutation-error coexistence`,
-  );
-  if (label.startsWith('mobile-390') || label.startsWith('mobile-320')) {
-    await assertCompactErrorToolbarAndRecovery(
-      page,
-      responsiveTreemapBanner,
-      leafZero.getByRole('button', { name: 'Save', exact: true }),
-      `${label} Treemap`,
-    );
-  }
-  await expect(leafZeroValue).toHaveValue("-1");
-  await ensureSourceFlyoutOpen(page);
-  await expect
-    .poll(() => canonicalSource(page), { timeout: 15_000 })
-    .toBe(treemapAdded);
-  await closeFlyout(page, "source");
-  await leafZeroValue.fill("1");
-  await assertAndClickBoardControl(
-    page,
-    leafZero.getByRole("button", { name: "Save", exact: true }),
-    `${label} Treemap recovery`,
-  );
-  await expect(treemapError).toHaveCount(0);
-  await expect(responsiveTreemapBanner).toHaveCount(0);
-  if (label.startsWith('mobile-390') || label.startsWith('mobile-320')) {
-    await assertNormalMobileOverlayToolbar(page, `${label} Treemap error recovery`);
-  }
-  const treemapUndo = await focusCurrentDiagramCanvas(
-    page,
-    `${label} Treemap undo`,
-  );
-  await treemapUndo.press("ControlOrMeta+z");
-  await ensureSourceFlyoutOpen(page);
-  await expect
-    .poll(() => canonicalSource(page), { timeout: 15_000 })
-    .toBe(responsiveTreemap);
-  await closeFlyout(page, "source");
-  const advancedTreemap =
-    'treemap-beta\n  "Root":::important\n    "Leaf": 1';
-  await replaceSource(page, advancedTreemap);
-  await waitForSource(page, advancedTreemap);
-  await expect
-    .poll(() => page.getByTestId("diagram-mode").textContent(), {
-      timeout: 15_000,
-    })
-    .toBe("Treemap · source only");
-  await closeFlyout(page, "source");
-  await expect(treemapPanel).toHaveCount(0);
-  await resetFixedWorkspaceOrigin(page, `${label} Venn`);
-  const responsiveVenn = `venn-beta\n${["A", "B", "C", "D", "E", "F"].map((name, index) => `  set ${name}: ${index + 2}`).join("\n")}\n  union A, B: 1\n  union C, D: 1\n  union E, F: 1`;
-  await replaceSource(page, responsiveVenn);
-  await waitForSource(page, responsiveVenn);
-  await waitForSemanticMode(page, "Venn · editable · form");
-  await closeFlyout(page, "source");
-  const vennPanel = page.getByTestId("venn-editor-controls");
-  await vennPanel.waitFor({ state: "visible", timeout: 15_000 });
-  await resetFixedWorkspaceOrigin(page, `${label} Venn visible panel`);
-  await assertContainedInViewport(
-    page,
-    vennPanel,
-    `${label} Venn semantic panel`,
-  );
-  const vennGeometry = await vennPanel.evaluate((element) => ({
-    clientHeight: element.clientHeight,
-    scrollHeight: element.scrollHeight,
-  }));
-  assert(
-    vennGeometry.scrollHeight > vennGeometry.clientHeight,
-    `${label} Venn panel did not provide internal scrolling: ${JSON.stringify(vennGeometry)}.`,
-  );
-  const vennAdd = vennPanel.getByRole("button", {
-    name: "Add subset",
-    exact: true,
-  });
-  await scrollErControlIntoView(vennAdd);
-  await assertTouchTarget(page, vennAdd, `${label} Venn authored-set control`);
-  await vennAdd.focus();
-  assert(
-    await vennAdd.evaluate((element) => document.activeElement === element),
-    `${label} Venn add subset was not keyboard focusable.`,
-  );
-  const lastVennDelete = vennPanel
-    .getByRole("form", { name: "Venn overlap E and F", exact: true })
-    .getByLabel("Delete Venn overlap E and F");
-  await scrollErControlIntoView(lastVennDelete);
-  await assertTouchTarget(
-    page,
-    lastVennDelete,
-    `${label} Venn scrolled-last delete control`,
-  );
-  await vennPanel.getByLabel("New Venn set id").fill("G");
-  await vennPanel.getByLabel("New Venn subset value").fill("8");
-  await assertAndClickBoardControl(
-    page,
-    vennAdd,
-    `${label} Venn real authored-set mutation`,
-  );
-  const vennAdded = responsiveVenn.replace(
-    "  union A, B: 1",
-    "  set G: 8\n  union A, B: 1",
-  );
-  await ensureSourceFlyoutOpen(page);
-  await expect
-    .poll(() => canonicalSource(page), { timeout: 15_000 })
-    .toBe(vennAdded);
-  await closeFlyout(page, "source");
-  await vennPanel.getByLabel("New Venn set id").fill("H");
-  const newVennValue = vennPanel.getByLabel("New Venn subset value");
-  await newVennValue.fill("-1");
-  await assertAndClickBoardControl(
-    page,
-    vennAdd,
-    `${label} Venn invalid numeric no-write`,
-  );
-  const vennError = vennPanel.getByRole("alert");
-  const responsiveVennBanner = vennError;
-  await expect(vennError).toHaveText(
-    "Venn base set values must be finite numbers greater than zero.",
-  );
-  await expect(responsiveVennBanner).toContainText(
-    "Venn base set values must be finite numbers greater than zero.",
-  );
-  await assertClosedOverlayToggleBesideError(
-    page,
-    responsiveVennBanner,
-    `${label} Venn mutation-error coexistence`,
-  );
-  if (label.startsWith('mobile-390') || label.startsWith('mobile-320')) {
-    await assertCompactErrorToolbarAndRecovery(page, responsiveVennBanner, vennAdd, `${label} Venn`);
-  }
-  await expect(newVennValue).toHaveValue("-1");
-  await ensureSourceFlyoutOpen(page);
-  await expect
-    .poll(() => canonicalSource(page), { timeout: 15_000 })
-    .toBe(vennAdded);
-  await closeFlyout(page, "source");
-  await newVennValue.fill("9");
-  await assertAndClickBoardControl(page, vennAdd, `${label} Venn recovery`);
-  await expect(vennError).toHaveCount(0);
-  await expect(responsiveVennBanner).toHaveCount(0);
-  if (label.startsWith('mobile-390') || label.startsWith('mobile-320')) {
-    await assertNormalMobileOverlayToolbar(page, `${label} Venn error recovery`);
-  }
-  const vennUndo = await focusCurrentDiagramCanvas(page, `${label} Venn undo`);
-  await vennUndo.press("ControlOrMeta+z");
-  await vennUndo.press("ControlOrMeta+z");
-  await ensureSourceFlyoutOpen(page);
-  await expect
-    .poll(() => canonicalSource(page), { timeout: 15_000 })
-    .toBe(responsiveVenn);
-  await closeFlyout(page, "source");
-  const advancedVenn = "venn-beta\n  title Advanced\n  set A: 1";
-  await replaceSource(page, advancedVenn);
-  await waitForSource(page, advancedVenn);
-  await expect
-    .poll(() => page.getByTestId("diagram-mode").textContent(), {
-      timeout: 15_000,
-    })
-    .toBe("Venn · source only");
-  await closeFlyout(page, "source");
-  await expect(vennPanel).toHaveCount(0);
-  await overlayToggle.scrollIntoViewIfNeeded();
-  await assertTouchTarget(
-    page,
-    overlayToggle,
-    `${label} closed overlay toggle after Treemap/Venn panel scroll`,
-  );
+  await expectScrollableTreePanels(page, label);
   const responsiveWardley = `${WARDLEY_DIAGRAM_FIXTURE}\n${Array.from({ length: 8 }, (_, index) => `  note "Mobile note ${index}" [0.${index + 1}, 0.5]`).join('\n')}`;
   await replaceSource(page, responsiveWardley);
   await waitForSource(page, responsiveWardley);
@@ -6958,6 +6714,261 @@ H,I,1`;
   await waitForSource(page, FLOWCHART_FIXTURE);
   await closeFlyout(page, "source");
   await waitForCanvas(page, "flowchart");
+}
+
+async function expectScrollableTreePanels(page: Page, label: string): Promise<void> {
+  const overlayToggle = page.getByRole('button', { name: 'Select tool', exact: true });
+  const checkLastAction = async (target: Locator, kind: string) => {
+    const camera = await waitForCatalogStarterCameraReady(page, `${label} ${kind} before panel scroll`);
+    await scrollErControlIntoView(target);
+    await target.focus();
+    await expect(target).toBeFocused();
+    await assertTouchTarget(page, target, `${label} ${kind} scrolled-last delete control`);
+    const inPanel = await target.evaluate((action) => {
+      const element = action.closest('[data-workspace-panel="semantic"]');
+      if (!element) return false;
+      const bounds = element.getBoundingClientRect();
+      const button = action.getBoundingClientRect();
+      return element.scrollTop > 0 && button.top >= bounds.top && button.bottom <= bounds.bottom;
+    });
+    assert(inPanel, `${label} ${kind} must scroll the editor and show the entire last action.`);
+    assert(await waitForCatalogStarterCameraReady(page, `${label} ${kind} after panel scroll`) === camera,
+      `${label} ${kind} panel scrolling moved the canvas.`);
+    await saveScreenshot(page, `${label}-${kind}-last`);
+  };
+  await resetFixedWorkspaceOrigin(page, `${label} Treemap`);
+  const responsiveTreemap = `treemap-beta\n  "Portfolio"\n${Array.from({ length: 10 }, (_, index) => `    "Leaf ${index}": ${index + 1}`).join("\n")}`;
+  await replaceSource(page, responsiveTreemap);
+  await waitForSource(page, responsiveTreemap);
+  await waitForSemanticMode(page, "Treemap · editable · form");
+  await closeFlyout(page, "source");
+  const treemapPanel = page.getByTestId("treemap-editor-controls");
+  await treemapPanel.waitFor({ state: "visible", timeout: 15_000 });
+  await resetFixedWorkspaceOrigin(page, `${label} Treemap visible panel`);
+  await assertContainedInViewport(
+    page,
+    treemapPanel,
+    `${label} Treemap semantic panel`,
+  );
+  const treemapGeometry = await treemapPanel.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+  }));
+  assert(
+    treemapGeometry.scrollHeight > treemapGeometry.clientHeight,
+    `${label} Treemap panel did not provide internal scrolling: ${JSON.stringify(treemapGeometry)}.`,
+  );
+  const treemapAdd = treemapPanel.getByRole("button", {
+    name: "Add node",
+    exact: true,
+  });
+  await scrollErControlIntoView(treemapAdd);
+  await assertTouchTarget(
+    page,
+    treemapAdd,
+    `${label} Treemap add-node control`,
+  );
+  await treemapAdd.focus();
+  assert(
+    await treemapAdd.evaluate((element) => document.activeElement === element),
+    `${label} Treemap add node was not keyboard focusable.`,
+  );
+  const lastTreemapDelete = treemapForm(treemapPanel, [
+    "Portfolio",
+    "Leaf 9",
+  ]).getByLabel(
+    `Delete ${treemapControlLabel(["Portfolio", "Leaf 9"])} subtree containing 1 node`,
+  );
+  await checkLastAction(lastTreemapDelete, 'Treemap');
+  await treemapPanel.getByLabel("New Treemap node label").fill("Mobile");
+  await treemapPanel.getByLabel("New Treemap node value").fill("11");
+  await assertAndClickBoardControl(
+    page,
+    treemapAdd,
+    `${label} Treemap real mutation`,
+  );
+  const treemapAdded = `${responsiveTreemap}\n    "Mobile": 11`;
+  await ensureSourceFlyoutOpen(page);
+  await expect
+    .poll(() => canonicalSource(page), { timeout: 15_000 })
+    .toBe(treemapAdded);
+  await closeFlyout(page, "source");
+  const leafZero = treemapForm(treemapPanel, ["Portfolio", "Leaf 0"]);
+  const leafZeroValue = leafZero.getByLabel(
+    `${treemapControlLabel(["Portfolio", "Leaf 0"])} value`,
+  );
+  await scrollErControlIntoView(leafZeroValue);
+  await leafZeroValue.fill("-1");
+  await assertAndClickBoardControl(
+    page,
+    leafZero.getByRole("button", { name: "Save", exact: true }),
+    `${label} Treemap invalid numeric no-write`,
+  );
+  const treemapError = treemapPanel.getByRole("alert");
+  const responsiveTreemapBanner = treemapError;
+  await expect(treemapError).toHaveText(
+    "Treemap values must be finite numbers greater than zero.",
+  );
+  await expect(responsiveTreemapBanner).toContainText(
+    "Treemap values must be finite numbers greater than zero.",
+  );
+  await scrollErControlIntoView(responsiveTreemapBanner);
+  await saveScreenshot(page, `${label}-Treemap-rejected`);
+  await assertCompactErrorToolbarAndRecovery(
+    page,
+    responsiveTreemapBanner,
+    leafZero.getByRole('button', { name: 'Save', exact: true }),
+    `${label} Treemap`,
+  );
+  await expect(leafZeroValue).toHaveValue("-1");
+  await ensureSourceFlyoutOpen(page);
+  await expect
+    .poll(() => canonicalSource(page), { timeout: 15_000 })
+    .toBe(treemapAdded);
+  await closeFlyout(page, "source");
+  await leafZeroValue.fill("1");
+  await assertAndClickBoardControl(
+    page,
+    leafZero.getByRole("button", { name: "Save", exact: true }),
+    `${label} Treemap recovery`,
+  );
+  await expect(treemapError).toHaveCount(0);
+  await expect(responsiveTreemapBanner).toHaveCount(0);
+  await saveScreenshot(page, `${label}-Treemap-recovered`);
+  if (label.startsWith('mobile-390') || label.startsWith('mobile-320')) {
+    await assertNormalMobileOverlayToolbar(page, `${label} Treemap error recovery`);
+  }
+  const treemapUndo = await focusCurrentDiagramCanvas(
+    page,
+    `${label} Treemap undo`,
+  );
+  await treemapUndo.press("ControlOrMeta+z");
+  await ensureSourceFlyoutOpen(page);
+  await expect
+    .poll(() => canonicalSource(page), { timeout: 15_000 })
+    .toBe(responsiveTreemap);
+  await closeFlyout(page, "source");
+  const advancedTreemap =
+    'treemap-beta\n  "Root":::important\n    "Leaf": 1';
+  await replaceSource(page, advancedTreemap);
+  await waitForSource(page, advancedTreemap);
+  await expect
+    .poll(() => page.getByTestId("diagram-mode").textContent(), {
+      timeout: 15_000,
+    })
+    .toBe("Treemap · source only");
+  await closeFlyout(page, "source");
+  await expect(treemapPanel).toHaveCount(0);
+  await resetFixedWorkspaceOrigin(page, `${label} Venn`);
+  const responsiveVenn = `venn-beta\n${["A", "B", "C", "D", "E", "F"].map((name, index) => `  set ${name}: ${index + 2}`).join("\n")}\n  union A, B: 1\n  union C, D: 1\n  union E, F: 1`;
+  await replaceSource(page, responsiveVenn);
+  await waitForSource(page, responsiveVenn);
+  await waitForSemanticMode(page, "Venn · editable · form");
+  await closeFlyout(page, "source");
+  const vennPanel = page.getByTestId("venn-editor-controls");
+  await vennPanel.waitFor({ state: "visible", timeout: 15_000 });
+  await resetFixedWorkspaceOrigin(page, `${label} Venn visible panel`);
+  await assertContainedInViewport(
+    page,
+    vennPanel,
+    `${label} Venn semantic panel`,
+  );
+  const vennGeometry = await vennPanel.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+  }));
+  assert(
+    vennGeometry.scrollHeight > vennGeometry.clientHeight,
+    `${label} Venn panel did not provide internal scrolling: ${JSON.stringify(vennGeometry)}.`,
+  );
+  const vennAdd = vennPanel.getByRole("button", {
+    name: "Add subset",
+    exact: true,
+  });
+  await scrollErControlIntoView(vennAdd);
+  await assertTouchTarget(page, vennAdd, `${label} Venn authored-set control`);
+  await vennAdd.focus();
+  assert(
+    await vennAdd.evaluate((element) => document.activeElement === element),
+    `${label} Venn add subset was not keyboard focusable.`,
+  );
+  const lastVennDelete = vennPanel
+    .getByRole("form", { name: "Venn overlap E and F", exact: true })
+    .getByLabel("Delete Venn overlap E and F");
+  await checkLastAction(lastVennDelete, 'Venn');
+  await vennPanel.getByLabel("New Venn set id").fill("G");
+  await vennPanel.getByLabel("New Venn subset value").fill("8");
+  await assertAndClickBoardControl(
+    page,
+    vennAdd,
+    `${label} Venn real authored-set mutation`,
+  );
+  const vennAdded = responsiveVenn.replace(
+    "  union A, B: 1",
+    "  set G: 8\n  union A, B: 1",
+  );
+  await ensureSourceFlyoutOpen(page);
+  await expect
+    .poll(() => canonicalSource(page), { timeout: 15_000 })
+    .toBe(vennAdded);
+  await closeFlyout(page, "source");
+  await vennPanel.getByLabel("New Venn set id").fill("H");
+  const newVennValue = vennPanel.getByLabel("New Venn subset value");
+  await newVennValue.fill("-1");
+  await assertAndClickBoardControl(
+    page,
+    vennAdd,
+    `${label} Venn invalid numeric no-write`,
+  );
+  const vennError = vennPanel.getByRole("alert");
+  const responsiveVennBanner = vennError;
+  await expect(vennError).toHaveText(
+    "Venn base set values must be finite numbers greater than zero.",
+  );
+  await expect(responsiveVennBanner).toContainText(
+    "Venn base set values must be finite numbers greater than zero.",
+  );
+  await scrollErControlIntoView(responsiveVennBanner);
+  await saveScreenshot(page, `${label}-Venn-rejected`);
+  await assertCompactErrorToolbarAndRecovery(page, responsiveVennBanner, vennAdd, `${label} Venn`);
+  await expect(newVennValue).toHaveValue("-1");
+  await ensureSourceFlyoutOpen(page);
+  await expect
+    .poll(() => canonicalSource(page), { timeout: 15_000 })
+    .toBe(vennAdded);
+  await closeFlyout(page, "source");
+  await newVennValue.fill("9");
+  await assertAndClickBoardControl(page, vennAdd, `${label} Venn recovery`);
+  await expect(vennError).toHaveCount(0);
+  await expect(responsiveVennBanner).toHaveCount(0);
+  await saveScreenshot(page, `${label}-Venn-recovered`);
+  if (label.startsWith('mobile-390') || label.startsWith('mobile-320')) {
+    await assertNormalMobileOverlayToolbar(page, `${label} Venn error recovery`);
+  }
+  const vennUndo = await focusCurrentDiagramCanvas(page, `${label} Venn undo`);
+  await vennUndo.press("ControlOrMeta+z");
+  await vennUndo.press("ControlOrMeta+z");
+  await ensureSourceFlyoutOpen(page);
+  await expect
+    .poll(() => canonicalSource(page), { timeout: 15_000 })
+    .toBe(responsiveVenn);
+  await closeFlyout(page, "source");
+  const advancedVenn = "venn-beta\n  title Advanced\n  set A: 1";
+  await replaceSource(page, advancedVenn);
+  await waitForSource(page, advancedVenn);
+  await expect
+    .poll(() => page.getByTestId("diagram-mode").textContent(), {
+      timeout: 15_000,
+    })
+    .toBe("Venn · source only");
+  await closeFlyout(page, "source");
+  await expect(vennPanel).toHaveCount(0);
+  await overlayToggle.scrollIntoViewIfNeeded();
+  await assertTouchTarget(
+    page,
+    overlayToggle,
+    `${label} closed overlay toggle after Treemap/Venn panel scroll`,
+  );
 }
 
 async function waitForPhoneLayout(page: Page): Promise<void> {
@@ -7442,8 +7453,16 @@ async function expectTouchCanvasControls(
 ): Promise<void> {
   const controls = page.getByTestId('canvas-controls-toolbar');
   await controls.waitFor({ state: 'visible', timeout: 15_000 });
-  for (const name of ['Zoom out', 'Zoom in', 'Fit diagram'] as const) {
-    await assertTouchTarget(page, page.getByRole('button', { name, exact: true }), `${label} ${renderer} ${name}`);
+  await expect.poll(() => controls.evaluate((bar) => {
+    const bounds = bar.getBoundingClientRect();
+    return bar.scrollWidth <= bar.clientWidth && bounds.left >= 0 && bounds.right <= window.innerWidth
+      && [...bar.querySelectorAll('button')].every((button) => {
+        const rect = button.getBoundingClientRect();
+        return rect.left >= bounds.left && rect.right <= bounds.right && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+      });
+  }), { message: `${label} ${renderer} must expose the whole history and camera row without scrolling` }).toBe(true);
+  for (const name of ['Undo canvas change', 'Redo canvas change', 'Zoom out', 'Zoom in', 'Fit diagram'] as const) {
+    await assertTouchTarget(page, controls.getByRole('button', { name, exact: true }), `${label} ${renderer} ${name}`);
   }
   if (renderer === 'flowchart') {
     const addNode = page.getByRole('button', { name: 'Add flowchart node', exact: true });
@@ -7878,6 +7897,14 @@ async function expectPhoneLiveCodingWorkspace(page: Page, label: string, diagram
     await expect(page.getByLabel('Overlay objects and layers', { exact: true })).toHaveCount(0);
   }
   await assertPhoneSurface(page, label, 'flowchart-restored');
+  if (label === 'mobile-landscape') {
+    await ensureOverlaySecondaryRail(page);
+    await expectScrollableTreePanels(page, label);
+    await replaceSource(page, FLOWCHART_FIXTURE);
+    await waitForSource(page, FLOWCHART_FIXTURE);
+    await closeFlyout(page, 'source');
+    await waitForCanvas(page, 'flowchart');
+  }
   console.log(`E2E phone ${label}: workspace-complete`);
 }
 
@@ -8682,6 +8709,15 @@ async function expectWorkspaceOnboarding(browser: BrowserHarness, baseUrl: strin
   await visitWorkspace(page, baseUrl, room.sessionId, room.roomKey);
   const onboarding = page.getByTestId('workspace-onboarding');
   await expect(onboarding).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => onboarding.evaluate((card) => {
+    const bounds = card.getBoundingClientRect();
+    const pane = card.parentElement!.getBoundingClientRect();
+    const toolbar = document.querySelector('[data-testid="overlay-toolbar-primary"]')?.getBoundingClientRect();
+    const camera = document.querySelector('[data-testid="canvas-controls-toolbar"]')?.getBoundingClientRect();
+    return toolbar && camera && bounds.width <= 370 && bounds.top >= toolbar.bottom && bounds.bottom <= camera.top
+      && Math.abs(bounds.left + bounds.right - pane.left - pane.right) <= 1
+      && Math.abs(bounds.top + bounds.bottom - pane.top - pane.bottom) <= 1;
+  }), { message: 'Center the starter in the usable canvas without covering either toolbar' }).toBe(true);
   const sourceToggle = page.getByTestId('source-flyout-toggle');
   await verifiedClick(page, sourceToggle, 'open source while onboarding is visible');
   await expect(onboarding).toHaveCount(0);
@@ -8749,6 +8785,23 @@ async function expectWorkspaceOnboarding(browser: BrowserHarness, baseUrl: strin
     await verifiedClick(responsivePage, await templateMenuItem(responsiveTemplateMenu, 'Blank sheet'), `${label} create a blank diagram for onboarding`);
     const responsiveOnboarding = responsivePage.getByTestId('workspace-onboarding');
     await expect(responsiveOnboarding).toBeVisible({ timeout: 15_000 });
+    if (label === 'mobile-landscape') {
+      for (const width of [568, 480]) {
+        await responsivePage.setViewportSize({ width, height: 320 });
+        await expect(responsiveOnboarding).toBeHidden();
+        const source = responsivePage.getByTestId('source-flyout-toggle');
+        await assertTouchTarget(responsivePage, source, 'Source without passive starter');
+        await assertTouchTarget(responsivePage, responsivePage.getByTestId('create-diagram-tab'), 'New without passive starter');
+        await responsivePage.keyboard.press('Escape');
+        await saveScreenshot(responsivePage, `blank-short-${width}`);
+        await source.tap();
+        await expect(responsivePage.getByTestId('source-flyout')).toBeVisible();
+        await responsivePage.keyboard.press('Escape');
+        await expect(responsivePage.getByTestId('source-flyout')).toHaveCount(0);
+        await responsivePage.setViewportSize(viewport);
+        await expect(responsiveOnboarding).toBeVisible();
+      }
+    }
     for (const action of await responsiveOnboarding.getByRole('button').all()) {
       // The short landscape panel intentionally owns an internal scroll surface
       // between the fixed toolbar and camera-control lanes. Each quick start

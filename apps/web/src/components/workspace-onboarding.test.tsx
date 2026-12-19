@@ -135,7 +135,6 @@ describe('workspace onboarding', () => {
     const css = readFileSync('src/app/globals.css', 'utf8');
     expect(css).toContain('.workspace-onboarding-close');
     expect(css).toContain('min-height: 44px;');
-    expect(css).toContain('@container onboarding (height < 80px)');
     expect(css).toContain('overscroll-behavior: contain;');
     expect(css).not.toContain('canvas-toolbar-shortcut');
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');

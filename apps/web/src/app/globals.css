@@ -1263,10 +1263,6 @@ code {
   padding: 14px;
 }
 
-@container onboarding (height < 80px) {
-  .workspace-onboarding { display: none; }
-}
-
 .workspace-onboarding-heading {
   align-items: start;
   display: flex;
@@ -1313,16 +1309,17 @@ code {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.workspace-onboarding-actions button {
-  align-items: start;
+.workspace-onboarding-actions > .workspace-control-button {
+  align-items: center;
+  justify-content: flex-start;
   background: var(--surface-canvas);
   border: 1px solid var(--control-border);
   border-radius: 9px;
   color: var(--ink);
   display: flex;
   gap: 8px;
-  min-height: 70px;
-  padding: 10px;
+  min-height: 44px;
+  padding: 12px;
   text-align: left;
 }
 
@@ -1337,7 +1334,7 @@ code {
 }
 
 .workspace-onboarding-actions strong {
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .workspace-onboarding-actions small,
@@ -3544,8 +3541,36 @@ code {
 
 
 .workspace-control-button.workspace-onboarding-close { min-height: 44px; min-width: 44px; padding: 0; }
-.workspace-onboarding-actions > .workspace-control-button { align-items: center; justify-content: flex-start; min-height: 44px; padding: 12px; text-align: left; }
-.workspace-onboarding-actions strong { font-size: 13px; }
+
+@container onboarding (height < 320px) {
+  .workspace-onboarding {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    width: min(820px, 100%);
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .workspace-onboarding-heading { grid-area: 1 / 2; }
+  .workspace-onboarding-heading > div,
+  .workspace-onboarding-note,
+  .workspace-onboarding-actions svg { display: none; }
+  .workspace-onboarding-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workspace-onboarding-actions > .workspace-control-button {
+    padding: 4px;
+    justify-content: center;
+    text-align: center;
+  }
+}
+
+@container onboarding (height < 320px) and (width >= 512px) {
+  .workspace-onboarding-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@container onboarding (height < 88px) or ((width < 512px) and (height < 160px)) {
+  .workspace-onboarding { display: none; }
+}
+
 .workspace-shortcuts-backdrop {
   width: 100%;
   height: 100%;

@@ -8958,12 +8958,22 @@ async function expectWorkspaceOnboarding(browser: BrowserHarness, baseUrl: strin
         await expect(responsiveOnboarding).toBeVisible();
       }
     }
-    for (const action of await responsiveOnboarding.getByRole('button').all()) {
-      // The short landscape panel intentionally owns an internal scroll surface
-      // between the fixed toolbar and camera-control lanes. Each quick start
-      // must remain a real, reachable touch target within that surface.
-      await action.scrollIntoViewIfNeeded();
-      await assertTouchTarget(responsivePage, action, `${label} onboarding action`);
+    const sizes = label === 'mobile-landscape'
+      ? [{ width: 556, height: 355 }, { width: 740, height: 360 }, viewport]
+      : label === 'mobile-320' ? [{ width: 320, height: 568 }, viewport] : [viewport];
+    for (const size of sizes) {
+      await responsivePage.setViewportSize(size);
+      await expect(responsiveOnboarding).toBeVisible();
+      await expect(responsiveOnboarding).toHaveAccessibleName('Start a diagram');
+      const actions = responsiveOnboarding.getByRole('button');
+      await expect(actions).toHaveCount(5);
+      await expect.poll(() => responsiveOnboarding.evaluate((card) => (
+        card.scrollHeight <= card.clientHeight && card.scrollWidth <= card.clientWidth
+      )), { message: `Starter actions should fit at ${size.width}×${size.height} without scrolling.` }).toBe(true);
+      for (const action of await actions.all()) {
+        await assertTouchTarget(responsivePage, action, `${label} onboarding action at ${size.width}×${size.height}`);
+      }
+      if (size !== viewport) await saveScreenshot(responsivePage, `blank-compact-${size.width}`);
     }
     const [panel, canvasControls, overlayToolbar] = await Promise.all([
       responsiveOnboarding.boundingBox(),

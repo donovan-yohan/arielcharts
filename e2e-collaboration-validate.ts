@@ -308,7 +308,7 @@ async function expectUnifiedCanvasHistory(pageA: Page, pageB: Page): Promise<voi
   await clickOverlayTool(pageA, 'Select tool');
   await expect(pageA.getByRole('button', { name: 'Select tool', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
-  await pageA.getByRole('button', { name: 'Add node to Mermaid text', exact: true }).click();
+  await pageA.getByRole('button', { name: 'Add flowchart node', exact: true }).click();
   await expect.poll(() => canonicalPageSource(pageA)).not.toBe(sourceBefore);
   const canvasSource = await canonicalPageSource(pageA);
   await waitForSource(pageB, canvasSource);
@@ -477,7 +477,8 @@ async function expectCollaborativeInk(
   // Deliberately separate the independent move and delete undo units.
   await pageA.waitForTimeout(550);
   await clickOverlayTool(pageA, 'Delete overlay'); await expect(pageB.locator('[data-testid^="ink-stroke-"]')).toHaveCount(2);
-  await clickOverlayTool(pageA, 'Undo canvas change'); await expect(pageB.locator('[data-testid^="ink-stroke-"]')).toHaveCount(3);
+  await pageA.getByRole('button', { name: 'Undo canvas change', exact: true }).click();
+  await expect(pageB.locator('[data-testid^="ink-stroke-"]')).toHaveCount(3);
   await clickOverlayTool(pageA, 'Erase stroke');
   const eraseBox = await boxOf(firstObject, 'Ink object was missing for whole-stroke eraser.');
   await pageA.mouse.click(eraseBox.x + eraseBox.width / 2, eraseBox.y + eraseBox.height / 2);

@@ -45,7 +45,8 @@ describe('mobile workspace CSS contracts', () => {
 
   it('keeps the direct strip scrollable, touch-sized, and only expands the secondary rail on demand', () => {
     expect(css).toMatch(/\.overlay-toolbar-primary,[^]*?\.overlay-toolbar-secondary-actions\s*\{[^}]*display:\s*flex;/u);
-    expect(css).toMatch(/\.overlay-toolbar-primary\s*\{[^}]*overflow:\s*hidden;[^}]*padding:\s*4px;[^}]*width:\s*100%;/u);
+    expect(css).toMatch(/\.overlay-toolbar-primary\s*\{[^}]*overflow:\s*hidden;[^}]*padding:\s*4px;[^}]*width:\s*max-content;/u);
+    expect(css).toMatch(/\.overlay-icon-toolbar\[data-tools-expanded='false'\]\s*\{\s*width:\s*max-content;/u);
     expect(css).toMatch(/\.overlay-toolbar-primary-tools\s*\{[^}]*display:\s*flex;[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*overflow-x:\s*auto;[^}]*pointer-events:\s*none;[^}]*touch-action:\s*pan-x;/u);
     expect(css).toMatch(/\.overlay-toolbar-annotate-actions,\s*\.overlay-toolbar-secondary-actions\s*\{[^}]*box-sizing:\s*border-box;[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;[^}]*touch-action:\s*pan-x;[^}]*width:\s*100%;/u);
     expect(css).not.toMatch(/\.overlay-toolbar-divider\s*\{[^}]*pointer-events:\s*auto;/u);

@@ -94,7 +94,7 @@ async function waitForCanvas(page: Page, mode: 'flowchart' | 'sequence' | 'gener
   await page.waitForFunction((expectedMode) => {
     const modeLabel = document.querySelector('[data-testid="diagram-mode"]')?.textContent ?? '';
     const svg = document.querySelector('.diagram-canvas-svg svg');
-    const structuralTools = document.querySelector('form[aria-label="Add Mermaid node"]');
+    const structuralTools = document.querySelector('button[aria-label="Add flowchart node"]');
     const sequenceTools = document.querySelector('[data-testid="sequence-editor-controls"]');
     return !!svg?.getAttribute('viewBox')
       && (expectedMode === 'flowchart'
@@ -511,19 +511,22 @@ async function assertSameTabKindTransition(page: Page): Promise<SameTabKindTrans
   await page.mouse.move(nodeBounds.x + (nodeBounds.width / 2) + 120, nodeBounds.y + (nodeBounds.height / 2) + 32, { steps: 8 });
   await page.mouse.up();
   const simplifyLayout = page.locator('button[aria-label="Simplify layout"]');
+  const moreTools = page.getByTestId('overlay-toolbar-more-toggle');
+  if (await moreTools.getAttribute('aria-expanded') === 'false') await moreTools.click();
   await simplifyLayout.waitFor({ state: 'visible', timeout: 10000 });
+  await moreTools.click();
 
   await replaceSource(page, API_SEQUENCE_FIXTURE);
   await waitForCanvas(page, 'sequence');
   const genericWithholdsStructure = await page.locator('form[aria-label="Add Mermaid node"]').count() === 0
     && await page.locator('button[aria-label="Simplify layout"]').count() === 0
-    && await page.locator('button[aria-label="Connect nodes"]').count() === 0
+    && await page.locator('button[aria-label="Connect Mermaid nodes"], button[aria-label="Add flowchart node"]').count() === 0
     && await page.getByTestId('sequence-editor-controls').count() > 0;
 
   await replaceSource(page, FLOWCHART_FIXTURE);
   await waitForCanvas(page, 'flowchart');
   const flowchartRestoresStructure = await page.locator('form[aria-label="Add Mermaid node"]').count() > 0
-    && await page.getByRole('button', { name: 'Add node to Mermaid text', exact: true }).count() > 0;
+    && await page.getByRole('button', { name: 'Add flowchart node', exact: true }).count() > 0;
   const genericClearsPersistedLayout = await observeButtonAbsentFor(
     page,
     'Simplify layout',

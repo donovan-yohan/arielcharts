@@ -42,7 +42,7 @@ import { createDiagramClipboardPayload, getDiagramEdgeIdentity, resolveDiagramEd
 import { measureUnobscuredCanvasViewport, type ViewportRect } from '../lib/canvas-viewport';
 import { getPairedSemanticPanelPlacement, type PairedSemanticPanelPlacement } from '../lib/canvas-semantic-panels';
 import { shouldCanvasHandleEscape } from '../lib/canvas-keyboard-ownership';
-import { getCanvasToolbarStackGeometry, getCanvasToolbarVisibility } from '../lib/canvas-toolbar-stack';
+import { canShowCanvasControls, getCanvasToolbarStackGeometry } from '../lib/canvas-toolbar-stack';
 import { applyCanvasTouchGesture, CanvasTouchGestureController, type CanvasTouchGesture } from '../lib/canvas-touch-gesture';
 import { applyCanvasWheelGesture, getCanvasWheelGesture, getSafariPinchZoomScale } from '../lib/canvas-wheel-gesture';
 import { getConnectModeSourceId, getConnectNodeActivation } from '../lib/diagram-connect-state';
@@ -82,7 +82,7 @@ import {
   type SequenceSvgTextTarget,
 } from '../lib/svg-hit-map';
 import { getSafeToolbarPosition } from '../lib/toolbar-safe-area';
-import { getCanvasToolShortcut, getCanvasToolShortcutSummary, type CanvasTool } from '../lib/canvas-interaction-state';
+import { getCanvasToolShortcut, getCanvasToolShortcutSummary, getMermaidCanvasTool, type CanvasTool, type MermaidCanvasTool } from '../lib/canvas-interaction-state';
 import { LaserPointerLayer } from './laser-pointer-layer';
 import { getDirtyDraftFields, reconcileCanonicalDraft, sameCanonicalDraft } from '../lib/canonical-draft';
 import type { SequenceActivationAction, SequenceArrow, SequenceDiagramSnapshot, SequenceFragmentKind, SequenceMessage, SequenceNote, SequenceParticipant, SequenceParticipantKind } from '../lib/sequence-mutations';
@@ -104,7 +104,7 @@ import { getMindmapNodeIdentity, type MindmapDiagramSnapshot, type MindmapNode, 
 import { getTreeViewNodeIdentity, type TreeViewDiagramSnapshot, type TreeViewNode, type TreeViewNodeIdentity } from '../lib/treeview-mutations';
 import { getIshikawaCauseIdentity, type IshikawaCause, type IshikawaCauseIdentity, type IshikawaCauseInput, type IshikawaDiagramSnapshot } from '../lib/ishikawa-mutations';
 import { getRailroadRuleIdentity, type RailroadDiagramSnapshot, type RailroadRule, type RailroadRuleIdentity } from '../lib/railroad-mutations';
-import { getPlatformModifierLabel, getPlatformShortcutTitle, OverlayCanvasLayer, viewportCenterToWorld, type OverlayCanvasLayerProps } from './overlay-canvas-layer';
+import { getPlatformModifierLabel, getPlatformShortcutTitle, OverlayCanvasLayer, ToolbarIconButton, viewportCenterToWorld, type OverlayCanvasLayerProps } from './overlay-canvas-layer';
 import { CanvasContextMenu, type CanvasContextMenuEntry, type CanvasContextMenuItem } from './canvas-context-menu';
 import { CONTEXT_MENU_EXCLUSION_SELECTOR, isPointInsideRect } from '../lib/context-menu-position';
 import { isOverlayObjectLocked } from '../lib/overlay-scene';
@@ -135,7 +135,7 @@ type SemanticFormActionResult = boolean | void | SemanticFormMutationResult;
 export interface DiagramCanvasProps {
   emptyMessage?: string | null;
   graph: FlowchartSnapshot | null;
-  interactionMode?: 'select' | 'connect' | 'laser';
+  canvasTool?: CanvasTool;
   emptyState?: DiagramEmptyState;
   isFlowchart?: boolean;
   mermaidSource?: string;
@@ -175,7 +175,7 @@ export interface DiagramCanvasProps {
   readOnly?: boolean;
   selectedNodeIds?: string[];
   svg: string;
-  overlay?: Omit<OverlayCanvasLayerProps, 'semanticAnchors' | 'transform' | 'viewport'>;
+  overlay?: Omit<OverlayCanvasLayerProps, 'semanticAnchors' | 'transform' | 'viewport' | 'tool' | 'onToolChange'>;
   sequenceParticipants?: readonly SequenceParticipant[];
   sequenceDiagram?: SequenceDiagramSnapshot | null;
   sequenceTextItems?: readonly SequenceSvgTextItem[];
@@ -501,8 +501,6 @@ export interface DiagramCanvasProps {
   onNodeEditingChange?: (nodeId: string | null) => void;
   onEditSubgraphLabel?: (subgraphId: string, newLabel: string) => void;
   onGroupNodes?: (nodeIds: string[], label: string) => void;
-  onInteractionModeChange?: (mode: 'select' | 'connect' | 'laser') => void;
-  /** Updates the shared browser-local tool when this renderer owns a shortcut. */
   onCanvasToolChange?: (tool: CanvasTool) => void;
   onNodeDrag?: (positions: DiagramNodePositions) => void;
   onNodeDragStart?: (positions: DiagramNodePositions) => boolean | void;
@@ -666,17 +664,10 @@ export function getFlowSelectionChange(
   return selectedNodes.map((node) => node.id);
 }
 
-export function getRendererInteractionMode(
-  current: 'select' | 'connect' | 'laser',
-  isFlowchart: boolean,
-): 'select' | 'connect' | 'laser' {
-  return current === 'connect' && !isFlowchart ? 'select' : current;
-}
-
 /** The controlled toolbar starts a fresh connect session only on a mode edge. */
 export function getControlledConnectSessionTransition(
-  previous: 'select' | 'connect' | 'laser',
-  next: 'select' | 'connect' | 'laser',
+  previous: MermaidCanvasTool,
+  next: MermaidCanvasTool,
   selectedNodeIds: readonly string[],
 ): { connectSourceId: string | null; resetPending: boolean } | null {
   if (previous === next) return null;
@@ -1055,7 +1046,7 @@ export function DiagramCanvas({
   emptyMessage = 'Start from a template, or open Source to write Mermaid.',
   emptyState = null,
   graph,
-  interactionMode,
+  canvasTool = 'select',
   isFlowchart = true,
   mermaidSource = '',
   isSequence = false,
@@ -1358,7 +1349,6 @@ export function DiagramCanvas({
   onNodeEditingChange,
   onEditSubgraphLabel,
   onGroupNodes,
-  onInteractionModeChange,
   onCanvasToolChange,
   onNodeDrag,
   onNodeDragStart,
@@ -1440,7 +1430,7 @@ export function DiagramCanvas({
 }: DiagramCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgContainerRef = useRef<HTMLDivElement | null>(null);
-  const addNodeToolbarRef = useRef<HTMLFormElement | null>(null);
+  const addNodeDialogRef = useRef<HTMLDialogElement | null>(null);
   const controlsToolbarRef = useRef<HTMLDivElement | null>(null);
   const onRenderSettledRef = useRef(onRenderSettled);
   const touchGestureRef = useRef(new CanvasTouchGestureController());
@@ -1453,7 +1443,6 @@ export function DiagramCanvas({
   const [canvasViewportMeasured, setCanvasViewportMeasured] = useState(false);
   const [canvasSize, setCanvasSize] = useState({ height: 0, width: 0 });
   const [hasOverlayToolbarSafeLane, setHasOverlayToolbarSafeLane] = useState(false);
-  const [addNodeToolbarHeight, setAddNodeToolbarHeight] = useState(0);
   const [controlsToolbarHeight, setControlsToolbarHeight] = useState(0);
   const [uncontrolledNodePositions, setUncontrolledNodePositions] = useState<DiagramNodePositions>({});
   const [liveNodePositions, setLiveNodePositions] = useState<DiagramNodePositions>({});
@@ -1480,9 +1469,9 @@ export function DiagramCanvas({
   useEffect(() => {
     selectionRef.current = selection;
   }, [selection]);
-  const [internalMode, setInternalMode] = useState<'select' | 'connect' | 'laser'>(interactionMode ?? 'select');
-  const controlledInteractionModeRef = useRef<'select' | 'connect' | 'laser'>('select');
-  const mode = interactionMode ?? internalMode;
+  const mode = getMermaidCanvasTool(canvasTool, isFlowchart);
+  const previousModeRef = useRef<MermaidCanvasTool>('select');
+  const handActive = canvasTool === 'hand';
   const [viewport, setViewport] = useState<ViewportState>(initialCamera ?? { panX: 24, panY: 24, zoom: 1 });
   const [animateTransform, setAnimateTransform] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
@@ -1521,8 +1510,6 @@ export function DiagramCanvas({
   const [pendingEdgeLabel, setPendingEdgeLabel] = useState('');
   const [groupPromptValue, setGroupPromptValue] = useState('');
   const [showGroupPrompt, setShowGroupPrompt] = useState(false);
-  const [newNodeLabel, setNewNodeLabel] = useState('');
-  const [newNodeShape, setNewNodeShape] = useState<DiagramNodeShape>(DEFAULT_NEW_NODE_SHAPE);
   const [selectedConnectionType, setSelectedConnectionType] = useState<DiagramLinkType>('arrow_point');
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
   const [toolbarOpen, setToolbarOpen] = useState(false);
@@ -1847,11 +1834,11 @@ export function DiagramCanvas({
           remoteSelections: remoteSelectionsByNodeId.get(node.id) ?? [],
           shape: node.shape,
         },
-        draggable: isFlowchart && !readOnly && overlay?.tool !== 'hand',
+        draggable: isFlowchart && !readOnly && !handActive,
         focusable: false,
         id: node.id,
         position: { x: bounds.x, y: bounds.y },
-        selectable: isFlowchart && !readOnly && overlay?.tool !== 'hand',
+        selectable: isFlowchart && !readOnly && !handActive,
         selected: selection.includes(node.id),
         style: {
           height: bounds.height,
@@ -1862,7 +1849,7 @@ export function DiagramCanvas({
     });
 
     return nextNodes;
-  }, [graph, interactiveNodeBounds, isFlowchart, mermaidPresentation.nodes, overlay?.tool, readOnly, remoteEditorsByNodeId, remoteSelectionsByNodeId, selection]);
+  }, [graph, interactiveNodeBounds, isFlowchart, mermaidPresentation.nodes, handActive, readOnly, remoteEditorsByNodeId, remoteSelectionsByNodeId, selection]);
   const flowNodeIdsRef = useRef<string[]>([]);
   flowNodeIdsRef.current = flowNodes.map((node) => node.id);
 
@@ -1879,7 +1866,7 @@ export function DiagramCanvas({
         data: { index: graphIndex },
         id: getFlowEdgeId(graphIndex),
         label: getLinkText(link),
-        selectable: canEditStructure && overlay?.tool !== 'hand',
+        selectable: canEditStructure && !handActive,
         selected: selectedEdgeIndex === graphIndex,
         ...getFlowEdgeHandles(link, interactiveNodeBounds, graph.direction),
         ...getFlowEdgePresentation(link, mermaidPresentation.edges[graphIndex]),
@@ -1887,7 +1874,7 @@ export function DiagramCanvas({
         target: link.target,
         type: 'smoothstep',
       }));
-  }, [graph, interactiveNodeBounds, mermaidPresentation.edges, overlay?.tool, selectedEdgeIndex]);
+  }, [graph, interactiveNodeBounds, mermaidPresentation.edges, handActive, selectedEdgeIndex]);
 
   const flowEdgeMarkerColors = useMemo(() => [...new Set([
     FLOW_EDGE_COLOR,
@@ -2003,17 +1990,15 @@ export function DiagramCanvas({
 
   const displayedToolbarRect = screenSelectionBounds ?? { height: 0, width: 0, x: 16, y: 16 };
   const canvasToolbarStack = useMemo(() => getCanvasToolbarStackGeometry(canvasSize, canvasViewport, BOTTOM_TOOLBAR_INSET), [canvasSize, canvasViewport]);
-  const canvasToolbarVisibility = getCanvasToolbarVisibility(
+  const controlsVisible = canShowCanvasControls(
     canvasViewport.height,
     controlsToolbarHeight,
-    addNodeToolbarHeight,
     BOTTOM_TOOLBAR_INSET,
-    BOTTOM_TOOLBAR_GAP,
     canvasViewportMeasured,
   );
   const semanticControlsHeight = controlsToolbarHeight > 0 ? controlsToolbarHeight : 54;
   const semanticControlsSafeBottom = getSemanticControlsSafeBottom(
-    canvasToolbarVisibility.controls,
+    controlsVisible,
     canvasToolbarStack.bottom,
     semanticControlsHeight,
     BOTTOM_TOOLBAR_GAP,
@@ -2075,34 +2060,11 @@ export function DiagramCanvas({
     }
   }, [isControlledSelection, onLocalCanvasInteraction, onSelectedNodeIdsChange, readOnly]);
 
-  const setMode = useCallback((nextMode: 'select' | 'connect' | 'laser') => {
-    if (!isFlowchart && nextMode === 'connect') {
-      return;
-    }
-    if (nextMode !== 'laser') {
-      activeLaserPointerRef.current = null;
-      onLaserChange?.({ active: false });
-    }
-    onLocalCanvasInteraction?.();
-    onInteractionModeChange?.(nextMode);
-    if (interactionMode === undefined) {
-      setInternalMode(nextMode);
-    }
-  }, [interactionMode, isFlowchart, onInteractionModeChange, onLaserChange, onLocalCanvasInteraction]);
-
   useEffect(() => {
     if (mode === 'laser') return;
     activeLaserPointerRef.current = null;
     onLaserChange?.({ active: false });
   }, [mode, onLaserChange]);
-
-  const toggleConnectMode = useCallback(() => {
-    const nextMode = mode === 'connect' ? 'select' : 'connect';
-    setPendingEdge(null);
-    setPendingEdgeLabel('');
-    setConnectSourceId(nextMode === 'connect' ? getConnectModeSourceId(selectionRef.current) : null);
-    setMode(nextMode);
-  }, [mode, setMode]);
 
   const copySelectedNodes = useCallback(() => {
     if (!canEditStructure || !graph || selectionRef.current.length === 0) {
@@ -2270,10 +2232,8 @@ export function DiagramCanvas({
   }, [selectedNodeIds]);
 
   useEffect(() => {
-    if (interactionMode === undefined) return;
-    const transition = getControlledConnectSessionTransition(controlledInteractionModeRef.current, interactionMode, selectionRef.current);
-    controlledInteractionModeRef.current = interactionMode;
-    setInternalMode(interactionMode);
+    const transition = getControlledConnectSessionTransition(previousModeRef.current, mode, selectionRef.current);
+    previousModeRef.current = mode;
     if (!transition) return;
     setConnectSourceId(transition.connectSourceId);
     setConnectionPreviewSourceId(null);
@@ -2281,7 +2241,7 @@ export function DiagramCanvas({
       setPendingEdge(null);
       setPendingEdgeLabel('');
     }
-  }, [interactionMode]);
+  }, [mode]);
 
   useEffect(() => {
     if (!svg || !svgContainerRef.current) {
@@ -2411,25 +2371,6 @@ export function DiagramCanvas({
     return () => { observer.disconnect(); };
   }, [hasPersistedLayout, isFlowchart, readOnly]);
 
-  useLayoutEffect(() => {
-    const toolbar = addNodeToolbarRef.current;
-    if (!toolbar) {
-      setAddNodeToolbarHeight(0);
-      return;
-    }
-
-    const updateHeight = () => {
-      setAddNodeToolbarHeight((current) => {
-        const next = toolbar.getBoundingClientRect().height;
-        return current === next ? current : next;
-      });
-    };
-    updateHeight();
-    const observer = new ResizeObserver(updateHeight);
-    observer.observe(toolbar);
-    return () => { observer.disconnect(); };
-  }, [isFlowchart, readOnly]);
-
   useEffect(() => {
     if (!graph || !isFlowchart) {
       activeDragNodeIdsRef.current.clear();
@@ -2528,7 +2469,6 @@ export function DiagramCanvas({
       return;
     }
 
-    setMode(getRendererInteractionMode(mode, isFlowchart));
     setToolbarOpen(false);
     setShapePickerOpen(false);
     setEditingNodeId(null);
@@ -2544,7 +2484,7 @@ export function DiagramCanvas({
     setSelectedSubgraphId(null);
     setEditingSubgraphId(null);
     setEditingSubgraphLabel('');
-  }, [isFlowchart, mode, setMode]);
+  }, [isFlowchart]);
 
   useLayoutEffect(() => {
     const handleSpaceKeyDownCapture = (event: KeyboardEvent) => {
@@ -2615,10 +2555,10 @@ export function DiagramCanvas({
         setSelectedSubgraphId(null);
         setEditingSubgraphId(null);
         setEditingSubgraphLabel('');
-        setMode('select');
         onCanvasToolChange?.('select');
         suppressCanvasRovingFocusRef.current = Date.now();
         canvas?.focus({ preventScroll: true });
+        return;
       }
 
       if (!ownsCanvas) {
@@ -2704,9 +2644,6 @@ export function DiagramCanvas({
       if (shortcutTool) {
         if (readOnly || (shortcutTool === 'connect' && !canEditStructure)) return;
         event.preventDefault();
-        if (shortcutTool === 'connect') setMode('connect');
-        else if (shortcutTool === 'laser') setMode('laser');
-        else setMode('select');
         onCanvasToolChange?.(shortcutTool);
         return;
       }
@@ -2778,7 +2715,7 @@ export function DiagramCanvas({
       window.removeEventListener('keyup', handleSpaceKeyUpCapture, true);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [canEditStructure, closeShortcuts, copySelectedNodes, fitBoundsToViewport, fitToDiagram, graph, hasPersistedLayout, nodeById, onAddNode, onCanvasToolChange, onDeleteEdge, onDeleteNodes, onRedo, onUndo, onUngroupNodes, pasteClipboard, readOnly, selectedBounds, selectedCurrentEdgeIdentity, selection, setMode, setSelection, shortcutsOpen, simplifyLayout, zoomCanvas]);
+  }, [canEditStructure, closeShortcuts, copySelectedNodes, fitBoundsToViewport, fitToDiagram, graph, hasPersistedLayout, nodeById, onAddNode, onCanvasToolChange, onDeleteEdge, onDeleteNodes, onRedo, onUndo, onUngroupNodes, pasteClipboard, readOnly, selectedBounds, selectedCurrentEdgeIdentity, selection, setSelection, shortcutsOpen, simplifyLayout, zoomCanvas]);
 
   useEffect(() => {
     if (shortcutsOpen) {
@@ -2951,13 +2888,13 @@ export function DiagramCanvas({
   const handlePointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const isMiddleMouse = event.button === 1;
     const spacePanning = spacePressedRef.current;
-    const isSpacePrimaryPointer = (spacePanning || overlay?.tool === 'hand') && event.button === 0;
+    const isSpacePrimaryPointer = (spacePanning || handActive) && event.button === 0;
     const canvas = containerRef.current;
     if (
       event.pointerType === 'touch'
       || (!isMiddleMouse && !isSpacePrimaryPointer)
       || !canvas
-      || !canStartMouseCanvasPan(event.target, canvas, overlay?.tool === 'hand', spacePanning)
+      || !canStartMouseCanvasPan(event.target, canvas, handActive, spacePanning)
     ) {
       return false;
     }
@@ -2976,7 +2913,7 @@ export function DiagramCanvas({
     event.stopPropagation();
     setIsPanning(true);
     return true;
-  }, [overlay?.tool, spacePressed, viewport]);
+  }, [handActive, spacePressed, viewport]);
 
   const handlePointerDownCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (mode === 'laser' && !spacePressedRef.current && event.button === 0) {
@@ -3115,7 +3052,7 @@ export function DiagramCanvas({
   }, []);
 
   const handleCanvasClick = useCallback(() => {
-    if (isPanning || suppressCanvasClickRef.current || overlay?.tool === 'hand') {
+    if (isPanning || suppressCanvasClickRef.current || handActive) {
       suppressCanvasClickRef.current = false;
       return;
     }
@@ -3128,7 +3065,7 @@ export function DiagramCanvas({
     setEditingNodeId(null);
     setSelectedSubgraphId(null);
     setEditingSubgraphId(null);
-  }, [isPanning, overlay?.tool, setSelection]);
+  }, [isPanning, handActive, setSelection]);
 
   const handleFlowPaneClick = useCallback((event: ReactMouseEvent) => {
     event.stopPropagation();
@@ -3165,11 +3102,11 @@ export function DiagramCanvas({
   }, [connectSourceId, interactiveNodeBounds, isFlowchart, mode]);
 
   const handleNodeClick = useCallback((nodeId: string, shiftKey: boolean) => {
-    if (overlay?.tool === 'hand') return;
+    if (handActive) return;
     const currentSelection = selectionRef.current;
     setSelection(getNodeClickSelection(currentSelection, nodeId, shiftKey));
     handleNodeActivation(nodeId);
-  }, [handleNodeActivation, overlay?.tool, setSelection]);
+  }, [handleNodeActivation, handActive, setSelection]);
 
   const commitNodeEdit = useCallback(() => {
     if (!canEditStructure || !editingNodeId) {
@@ -3278,7 +3215,7 @@ export function DiagramCanvas({
   }, [canEditStructure, editingSubgraphId, editingSubgraphLabel, onEditSubgraphLabel, subgraphById]);
 
   const handleSubgraphPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>, subgraphId: string) => {
-    if (!canEditStructure || overlay?.tool === 'hand' || spacePressed || event.button !== 0 || !interactiveNodeBounds) return;
+    if (!canEditStructure || handActive || spacePressed || event.button !== 0 || !interactiveNodeBounds) return;
     const initialPositions: DiagramNodePositions = {};
     for (const nodeId of subgraphMemberNodeIds.get(subgraphId) ?? []) {
       const bounds = interactiveNodeBounds.get(nodeId);
@@ -3296,7 +3233,7 @@ export function DiagramCanvas({
       origin: { x: event.clientX, y: event.clientY },
       pointerId: event.pointerId,
     };
-  }, [canEditStructure, interactiveNodeBounds, overlay?.tool, selectSubgraph, spacePressed, subgraphMemberNodeIds]);
+  }, [canEditStructure, interactiveNodeBounds, handActive, selectSubgraph, spacePressed, subgraphMemberNodeIds]);
 
   const handleSubgraphPointerMove = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     const drag = subgraphDragRef.current;
@@ -3367,8 +3304,8 @@ export function DiagramCanvas({
     onAddEdge?.(pendingEdge.source, pendingEdge.target, label, selectedConnectionType);
     setPendingEdge(null);
     setPendingEdgeLabel('');
-    setMode('select');
-  }, [canEditStructure, onAddEdge, pendingEdge, selectedConnectionType, setMode]);
+    onCanvasToolChange?.('select');
+  }, [canEditStructure, onAddEdge, onCanvasToolChange, pendingEdge, selectedConnectionType]);
 
   const handleFlowNodesChange = useCallback<OnNodesChange<MermaidFlowNode>>((changes) => {
     setFlowNodeRuntime((current) => applyControlledNodeChanges(
@@ -3380,7 +3317,7 @@ export function DiagramCanvas({
   }, [flowNodes]);
 
   const handleFlowSelectionChange = useCallback(({ nodes }: { nodes: MermaidFlowNode[] }) => {
-    if (!canEditStructure || overlay?.tool === 'hand') {
+    if (!canEditStructure || handActive) {
       return;
     }
 
@@ -3394,7 +3331,7 @@ export function DiagramCanvas({
       setEditingSubgraphId(null);
     }
     setSelection(nextSelection);
-  }, [canEditStructure, overlay?.tool, setSelection]);
+  }, [canEditStructure, handActive, setSelection]);
 
   const handleFlowNodeDragStart = useCallback<OnNodeDrag<MermaidFlowNode>>((_event, node, nodes) => {
     if (!canEditStructure) {
@@ -3509,14 +3446,6 @@ export function DiagramCanvas({
     onAddNode?.(DEFAULT_NEW_NODE_LABEL, DEFAULT_NEW_NODE_SHAPE);
   }, [canEditStructure, onAddNode]);
 
-  const addNodeFromToolbar = useCallback(() => {
-    if (!canEditStructure) {
-      return;
-    }
-    onAddNode?.(newNodeLabel.trim() || DEFAULT_NEW_NODE_LABEL, newNodeShape);
-    setNewNodeLabel('');
-  }, [canEditStructure, newNodeLabel, newNodeShape, onAddNode]);
-
   const openNodeEditor = useCallback((node: DiagramNode) => {
     if (!canEditStructure) {
       return;
@@ -3587,7 +3516,7 @@ export function DiagramCanvas({
     });
   }, [overlay?.diagramId, requestOverlaySelection, viewport.panX, viewport.panY, viewport.zoom]);
 
-  useEffect(() => { setContextMenu(null); }, [overlay?.tool, shortcutsOpen, viewport.panX, viewport.panY, viewport.zoom]);
+  useEffect(() => { setContextMenu(null); }, [canvasTool, shortcutsOpen, viewport.panX, viewport.panY, viewport.zoom]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -3755,7 +3684,7 @@ export function DiagramCanvas({
     transitionTimingFunction: animateTransform && !useReactFlowRenderer ? 'ease, ease, ease' : undefined,
   }), [animateTransform, dotGridGeometry, useReactFlowRenderer]);
 
-  const canvasCursor = readOnly ? 'default' : isPanning ? 'grabbing' : mode === 'connect' || mode === 'laser' ? 'crosshair' : spacePressed || overlay?.tool === 'hand' ? 'grab' : 'default';
+  const canvasCursor = readOnly ? 'default' : isPanning ? 'grabbing' : mode === 'connect' || mode === 'laser' ? 'crosshair' : spacePressed || handActive ? 'grab' : 'default';
   const hasGraphNodes = (graph?.nodes.length ?? 0) > 0;
   const sequenceEditorControls = isSequence && !readOnly && emptyState === null ? (
     <SequenceEditorControls
@@ -3802,7 +3731,7 @@ export function DiagramCanvas({
     <div
       aria-label="Interactive diagram canvas"
       className="diagram-canvas"
-      data-panning={spacePressed || overlay?.tool === 'hand' || isPanning || undefined}
+      data-panning={spacePressed || handActive || isPanning || undefined}
       data-overlay-toolbar-safe-top={hasOverlayToolbarSafeLane || undefined}
       data-selected-node-ids={getCanonicalSelectionAttribute(selection)}
       data-testid="diagram-canvas"
@@ -3922,7 +3851,7 @@ export function DiagramCanvas({
                   }}
                   onDoubleClick={(event) => {
                     event.stopPropagation();
-                    if (overlay?.tool === 'hand' || !node || readOnly) {
+                    if (handActive || !node || readOnly) {
                       return;
                     }
                     openNodeEditor(node);
@@ -3998,8 +3927,8 @@ export function DiagramCanvas({
               minZoom={MIN_ZOOM}
               multiSelectionKeyCode="Shift"
               nodes={controlledFlowNodes}
-              nodesConnectable={canEditStructure && overlay?.tool !== 'hand'}
-              nodesDraggable={canEditStructure && overlay?.tool !== 'hand'}
+              nodesConnectable={canEditStructure && !handActive}
+              nodesDraggable={canEditStructure && !handActive}
               nodesFocusable={canEditStructure}
               nodeTypes={FLOW_NODE_TYPES}
               onConnect={handleFlowConnect}
@@ -4007,7 +3936,7 @@ export function DiagramCanvas({
               onConnectStart={handleFlowConnectStart}
               onEdgeClick={(event, edge) => {
                 event.stopPropagation();
-                if (overlay?.tool === 'hand') return;
+                if (handActive) return;
                 const edgeIdentity = graph ? getDiagramEdgeIdentityForFlowEdge(graph.links, edge.id) : null;
                 if (!edgeIdentity) {
                   return;
@@ -4022,7 +3951,7 @@ export function DiagramCanvas({
               }}
               onEdgeDoubleClick={(event, edge) => {
                 event.stopPropagation();
-                if (overlay?.tool === 'hand') return;
+                if (handActive) return;
                 const edgeIdentity = graph ? getDiagramEdgeIdentityForFlowEdge(graph.links, edge.id) : null;
                 if (edgeIdentity) {
                   setSelectedSubgraphId(null);
@@ -4037,7 +3966,7 @@ export function DiagramCanvas({
               }}
               onNodeDoubleClick={(event, node) => {
                 event.stopPropagation();
-                if (overlay?.tool === 'hand') return;
+                if (handActive) return;
                 const diagramNode = nodeById.get(node.id);
                 if (diagramNode && canEditStructure) {
                   openNodeEditor(diagramNode);
@@ -4058,7 +3987,7 @@ export function DiagramCanvas({
               proOptions={FLOW_PRO_OPTIONS}
               selectionKeyCode="Shift"
               selectionMode={SelectionMode.Full}
-              selectionOnDrag={overlay?.tool !== 'hand' && shouldEnableCanvasMarquee(canEditStructure, mode, isCoarsePointer)}
+              selectionOnDrag={!handActive && shouldEnableCanvasMarquee(canEditStructure, mode, isCoarsePointer)}
               viewport={flowViewport}
               zoomOnDoubleClick={false}
               zoomOnPinch={false}
@@ -4103,16 +4032,16 @@ export function DiagramCanvas({
                   data-testid={`canvas-subgraph-header-${subgraph.id}`}
                   onClick={(event) => {
                     event.stopPropagation();
-                    if (overlay?.tool === 'hand') return;
+                    if (handActive) return;
                     selectSubgraph(subgraph.id);
                   }}
                   onDoubleClick={(event) => {
                     event.stopPropagation();
-                    if (overlay?.tool === 'hand') return;
+                    if (handActive) return;
                     openSubgraphEditor(subgraph.id);
                   }}
                   onKeyDown={(event) => {
-                    if (overlay?.tool === 'hand') return;
+                    if (handActive) return;
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault();
                       event.stopPropagation();
@@ -4189,8 +4118,30 @@ export function DiagramCanvas({
       {overlay ? (
         <OverlayCanvasLayer
           {...overlay}
+          tool={canvasTool}
+          onToolChange={onCanvasToolChange}
           canConnectMermaidNodes={isFlowchart}
           onAddMermaidNode={addDefaultNode}
+          moreActions={<>
+            {canEditStructure && emptyState === null ? (
+              <ToolbarIconButton label="Add custom node" onClick={() => addNodeDialogRef.current?.showModal()}><Shapes size={18} /></ToolbarIconButton>
+            ) : null}
+            {canEditStructure && hasPersistedLayout ? (
+              <ToolbarIconButton label="Simplify layout" onClick={simplifyLayout} shortcut="S"><RotateCcw size={18} /></ToolbarIconButton>
+            ) : null}
+            {canEditStructure && hasCanvasClipboard ? (
+              <ToolbarIconButton label="Paste copied nodes" shortcut="Mod+V" onClick={() => {
+                suppressCanvasRovingFocusRef.current = Date.now();
+                containerRef.current?.focus({ preventScroll: true });
+                pasteClipboard();
+              }}><ClipboardPaste size={18} /></ToolbarIconButton>
+            ) : null}
+            <ToolbarIconButton label="Keyboard shortcuts" shortcut="?" onClick={() => {
+              shortcutsOriginRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : containerRef.current;
+              shortcutsOriginNodeIdRef.current = null;
+              setShortcutsOpen(true);
+            }}><HelpCircle size={18} /></ToolbarIconButton>
+          </>}
           controlsSafeBottom={semanticControlsSafeBottom}
           onFitSelection={(bounds) => { if (bounds) fitBoundsToViewport(bounds, true); else fitToDiagram(true); }}
           semanticAnchors={overlaySemanticAnchors}
@@ -4318,54 +4269,32 @@ export function DiagramCanvas({
       </div>
 
       <div className="canvas-controls-layer" onClick={(event) => { event.stopPropagation(); }}>
-        {isFlowchart && !readOnly && emptyState === null ? (
-          <form
-            aria-label="Add Mermaid node"
-            data-testid="canvas-add-node-toolbar"
-            ref={addNodeToolbarRef}
-            onSubmit={(event) => {
-              event.preventDefault();
-              addNodeFromToolbar();
-            }}
-            style={{
-              alignItems: 'center',
-              background: 'var(--control-surface)',
-              border: '1px solid var(--control-border)',
-              borderRadius: 10,
-              color: 'var(--ink-muted)',
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 8,
-              left: canvasToolbarStack.left,
-              maxWidth: canvasViewport.width > 0 ? Math.max(1, canvasViewport.width - (BOTTOM_TOOLBAR_INSET * 2)) : 'calc(100% - 24px)',
-              padding: '8px 10px',
-              pointerEvents: 'auto',
-              position: 'absolute',
-              bottom: canvasToolbarStack.bottom + controlsToolbarHeight + BOTTOM_TOOLBAR_GAP,
-              visibility: canvasToolbarVisibility.addNode ? 'visible' : 'hidden',
-              zIndex: 20,
-            }}
+        {canEditStructure && emptyState === null ? (
+          <dialog
+            aria-label="Add custom node"
+            className="modal-dialog canvas-node-dialog"
+            data-canvas-pan-exclusion="true"
+            ref={addNodeDialogRef}
+            onClose={(event) => { event.currentTarget.querySelector('form')?.reset(); }}
+            onKeyDown={(event) => { event.stopPropagation(); }}
+            onPointerDown={(event) => { event.stopPropagation(); }}
           >
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>add node</span>
-            <WorkspaceInput
-              aria-label="New node label"
-              onChange={(event) => { setNewNodeLabel(event.target.value); }}
-              placeholder="label"
-              value={newNodeLabel}
-            />
-            <WorkspaceSelect
-              aria-label="New node shape"
-              onChange={(event) => { setNewNodeShape(event.target.value as DiagramNodeShape); }}
-              value={newNodeShape}
-            >
-              {SHAPE_OPTIONS.map((shape) => (
-                <option key={shape.value} value={shape.value}>{shape.label}</option>
-              ))}
-            </WorkspaceSelect>
-            <ToolbarButton label="Add node to Mermaid text" onClick={addNodeFromToolbar} shortcut="N">
-              <Plus size={16} />
-            </ToolbarButton>
-          </form>
+            <form aria-label="Add Mermaid node" method="dialog" onSubmit={(event) => {
+              const fields = new FormData(event.currentTarget);
+              const shape = SHAPE_OPTIONS.find((option) => option.value === fields.get('shape'));
+              onAddNode?.(String(fields.get('label') ?? '').trim() || DEFAULT_NEW_NODE_LABEL, shape?.value ?? DEFAULT_NEW_NODE_SHAPE);
+            }}>
+              <h2>Add custom node</h2>
+              <WorkspaceInput aria-label="New node label" label="Label" name="label" placeholder={DEFAULT_NEW_NODE_LABEL} />
+              <WorkspaceSelect aria-label="New node shape" label="Shape" name="shape" defaultValue={DEFAULT_NEW_NODE_SHAPE}>
+                {SHAPE_OPTIONS.map((shape) => <option key={shape.value} value={shape.value}>{shape.label}</option>)}
+              </WorkspaceSelect>
+              <div className="workspace-record-actions">
+                <WorkspaceButton onClick={() => addNodeDialogRef.current?.close()}>Cancel</WorkspaceButton>
+                <WorkspaceButton type="submit">Add node</WorkspaceButton>
+              </div>
+            </form>
+          </dialog>
         ) : null}
 
         {emptyState === 'chooser' && !readOnly ? (
@@ -4566,9 +4495,6 @@ export function DiagramCanvas({
                 <Trash2 size={16} />
               </ToolbarButton>
             ) : null}
-            <ToolbarButton label="Add node" onClick={addDefaultNode} shortcut="N">
-              <Plus size={16} />
-            </ToolbarButton>
             <ToolbarButton label="Copy selected nodes" onClick={copySelectedNodes} shortcut="Ctrl/Cmd+C">
               <ClipboardCopy size={16} />
             </ToolbarButton>
@@ -4677,20 +4603,10 @@ export function DiagramCanvas({
               pointerEvents: 'auto',
               position: 'absolute',
               right: canvasToolbarStack.right,
-              visibility: canvasToolbarVisibility.controls ? 'visible' : 'hidden',
+              visibility: controlsVisible ? 'visible' : 'hidden',
               zIndex: 30,
             }}
           >
-            {isFlowchart && hasPersistedLayout ? (
-              <ToolbarButton label="Simplify layout" onClick={() => { simplifyLayout(); }} shortcut="S">
-                <RotateCcw size={16} />
-              </ToolbarButton>
-            ) : null}
-            {isFlowchart && hasCanvasClipboard ? (
-              <ToolbarButton label="Paste copied nodes" onClick={pasteClipboard} shortcut="Ctrl/Cmd+V">
-                <ClipboardPaste size={16} />
-              </ToolbarButton>
-            ) : null}
             {onUndo ? <ToolbarButton label="Undo canvas change" onClick={onUndo} shortcut="Mod+Z"><RotateCcw size={16} /></ToolbarButton> : null}
             {onRedo ? <ToolbarButton label="Redo canvas change" onClick={onRedo} shortcut="Mod+Shift+Z"><RotateCcw size={16} style={{ transform: 'scaleX(-1)' }} /></ToolbarButton> : null}
             <ToolbarButton label="Zoom out" onClick={() => { zoomCanvas(0.9); }} shortcut="−">
@@ -4704,9 +4620,6 @@ export function DiagramCanvas({
             </ToolbarButton>
             <ToolbarButton label="Fit diagram" onClick={() => { fitToDiagram(true); }} shortcut="F">
               <ScanSearch size={16} />
-            </ToolbarButton>
-            <ToolbarButton label="Keyboard shortcuts" onClick={() => { shortcutsOriginRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : containerRef.current; shortcutsOriginNodeIdRef.current = null; setShortcutsOpen(true); }} shortcut="?">
-              <HelpCircle size={16} />
             </ToolbarButton>
           </div>
         ) : null}
@@ -4855,7 +4768,6 @@ export function DiagramCanvas({
                   event.stopPropagation();
                   setPendingEdge(null);
                   setPendingEdgeLabel('');
-                  setMode('select');
                   onCanvasToolChange?.('select');
                 }
               }}

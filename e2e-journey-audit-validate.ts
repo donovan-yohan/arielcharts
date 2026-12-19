@@ -79,10 +79,17 @@ async function localJourney(base: string, serverUrl: string) {
       await page.setViewportSize({ width: 1440, height: 1000 }); await page.emulateMedia({ colorScheme: 'light' });
       await createDiagramFromTemplate(page, family.id === 'zenuml' ? 'ZenUML · lazy plugin' : family.label);
       if (family.id === 'flowchart') {
-        await page.locator('.react-flow__node').first().waitFor(); families.push({ family: family.id, theme: 'light', width: 1440, controls: await assertNativeAnatomy(page, 'flowchart', false) });
+        await page.locator('.react-flow__node').first().waitFor();
+        const more = page.getByTestId('overlay-toolbar-more-toggle');
+        if (await more.getAttribute('aria-expanded') === 'false') await more.click();
+        await page.getByRole('button', { name: 'Add custom node', exact: true }).click();
+        families.push({ family: family.id, theme: 'light', width: 1440, controls: await assertNativeAnatomy(page, 'flowchart', false) });
         await page.setViewportSize({ width: 390, height: 844 }); await page.emulateMedia({ colorScheme: 'dark' });
         families.push({ family: family.id, theme: 'dark', width: 390, controls: await assertNativeAnatomy(page, 'flowchart', true) });
-        await page.screenshot({ path: `${out}/engineering-flowchart-mobile-dark.png` }); continue;
+        await page.screenshot({ path: `${out}/engineering-flowchart-mobile-dark.png` });
+        await page.getByRole('dialog', { name: 'Add custom node' }).getByRole('button', { name: 'Cancel' }).click();
+        await more.click();
+        continue;
       }
       const id = family.id === 'entity-relationship' ? 'er' : family.id === 'tree-view' ? 'treeview' : family.id === 'xy-chart' ? 'xychart' : family.id;
       const panelId = `${id}-editor-controls`;

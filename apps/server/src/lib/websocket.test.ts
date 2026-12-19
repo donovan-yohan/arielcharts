@@ -1213,6 +1213,32 @@ describe('SessionWebSocketServer', () => {
     await replacement.close();
   });
 
+  it('retires a rotated peer and its awareness without waiting for a close reply', async () => {
+    const sessionId = 'abc123de';
+    const client = await openClient(port, sessionId, roomCookie);
+    const session = await app.manager.requireSession(sessionId);
+    try {
+      client.sendAwareness([{ clientId: 101, clock: 1, state: { user: { name: 'Peer' } } }]);
+      await waitFor(() => expect(session.awareness.getStates().has(101)).toBe(true));
+      client.socket.pause();
+      const closed = new Promise<number>((resolve) => client.socket.once('close', resolve));
+      const rotated = await fetch(`http://127.0.0.1:${port}/api/rooms/${sessionId}/rotate`, {
+        method: 'POST',
+        headers: { origin: 'http://allowed.test', cookie: roomCookie },
+      });
+      expect(rotated.status).toBe(200);
+      expect(client.socket.readyState).toBe(WebSocket.OPEN);
+      expect(session.sockets.size).toBe(0);
+      expect(session.socketClientIds.size).toBe(0);
+      expect(session.awareness.getStates().has(101)).toBe(false);
+      client.socket.resume();
+      await expect(closed).resolves.toBe(1008);
+    } finally {
+      client.socket.resume();
+      await client.close();
+    }
+  });
+
   it('revokes an upgraded socket while its session registration is pending', async () => {
     const sessionId = 'abc123de';
     const session = await app.manager.requireSession(sessionId);
@@ -1247,13 +1273,13 @@ describe('SessionWebSocketServer', () => {
       expect(socket.readyState).toBe(WebSocket.OPEN);
       expect(session.sockets.size).toBe(0);
 
-      const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+      const closed = new Promise<number>((resolve) => socket.once('close', resolve));
       const rotated = await fetch(`http://127.0.0.1:${port}/api/rooms/${sessionId}/rotate`, {
         method: 'POST',
         headers: { origin: 'http://allowed.test', cookie: roomCookie },
       });
       expect(rotated.status).toBe(200);
-      await closed;
+      await expect(closed).resolves.toBe(1008);
 
       releaseRegistration();
       await waitFor(() => {

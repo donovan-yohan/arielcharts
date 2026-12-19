@@ -218,6 +218,9 @@ pnpm test:e2e-production-smoke
 
 It creates and rotates a real protected room, checks `Secure; HttpOnly;
 SameSite=Lax` host-only cookies, validates browser/API/WebSocket/MCP access,
-and proves the old cookie and MCP bearer are revoked after rotation.
+and proves the old cookie and MCP bearer are revoked after rotation. Rotation
+retires registered and pending peers without waiting for client replies. The
+smoke test requires the reconnected client to receive a policy Close (1008)
+within 10 seconds; a transport error or local teardown does not count.
 The CI contract is `.github/workflows/ci.yml`; architecture evidence comes
 from the named source and test files above.

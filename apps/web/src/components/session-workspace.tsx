@@ -525,14 +525,13 @@ export function applyLocalCanvasToolChange(
 export function SessionWorkspace({
   initialRoomKey,
   initialAgentSetup = false,
+  onPromoted,
   sessionId,
   workspaceMode = 'online',
-}: {
-  initialRoomKey: string | null;
-  initialAgentSetup?: boolean;
-  sessionId: string;
-  workspaceMode?: WorkspaceMode;
-}) {
+}: { sessionId: string } & (
+  | { workspaceMode: 'local'; initialRoomKey: null; initialAgentSetup?: never; onPromoted: (path: string) => void }
+  | { workspaceMode?: 'online'; initialRoomKey: string | null; initialAgentSetup?: boolean; onPromoted?: never }
+)) {
   const { resolvedTheme } = useTheme();
   const zenUmlRuntime = useSyncExternalStore(subscribeZenUmlRuntime, getZenUmlRuntimeSnapshot, getZenUmlRuntimeSnapshot);
   const editorHostRef = useRef<HTMLDivElement | null>(null);
@@ -587,7 +586,11 @@ export function SessionWorkspace({
   const [collaboration, setCollaboration] = useState<CollaborationState | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [localWorkspacePhase, setLocalWorkspacePhase] = useState<LocalWorkspacePhase>(workspaceMode === 'local' ? 'restoring' : 'ready');
-  const { promote, publishing, promotionError } = useWorkspacePromotion(workspaceMode === 'local' ? collaboration?.doc ?? null : null);
+  const { promote, publishing, promotionError } = useWorkspacePromotion(
+    workspaceMode === 'local' ? collaboration?.doc ?? null : null,
+    onPromoted,
+    () => editorViewRef.current?.composing === true || mutationQueueRef.current?.isIdle() === false || dragCommitterRef.current?.isIdle() === false,
+  );
   const [displayName, setDisplayName] = useState('Human');
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [remoteCanvasPresence, setRemoteCanvasPresence] = useState<CanvasPresenceEntry[]>([]);

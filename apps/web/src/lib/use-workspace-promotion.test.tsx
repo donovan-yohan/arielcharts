@@ -8,8 +8,7 @@ import { getOverlayScene } from './overlay-scene';
 import { createRoom, hasAgentSetupHint, type CreatedRoom, type PromotionPurpose } from './room-access-api';
 import { useWorkspacePromotion } from './use-workspace-promotion';
 
-const replace = vi.hoisted(() => vi.fn());
-vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }));
+const openRoom = vi.fn();
 vi.mock('./room-access-api', async (original) => ({ ...await original<typeof import('./room-access-api')>(), createRoom: vi.fn() }));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,11 +27,11 @@ function localDoc() {
   return doc;
 }
 
-async function mount() {
+async function mount(hasPendingEdits = () => false) {
   const doc = localDoc();
   const root = createRoot(document.createElement('div'));
   let current!: ReturnType<typeof useWorkspacePromotion>;
-  function Harness() { current = useWorkspacePromotion(doc); return null; }
+  function Harness() { current = useWorkspacePromotion(doc, openRoom, hasPendingEdits); return null; }
   await act(async () => root.render(<Harness />));
   return {
     doc, state: () => current,
@@ -60,8 +59,8 @@ it.each(['agent', 'share'] as const)('admits the first %s promotion synchronousl
       await promote('share');
     });
     expect(vi.mocked(createRoom).mock.calls.length).toBe(1);
-    expect(replace.mock.calls.length).toBe(1);
-    expect(hasAgentSetupHint(new URL(replace.mock.calls[0]![0], 'https://charts.test').hash)).toBe(purpose === 'agent');
+    expect(openRoom.mock.calls.length).toBe(1);
+    expect(hasAgentSetupHint(new URL(openRoom.mock.calls[0]![0], 'https://charts.test').hash)).toBe(purpose === 'agent');
     expect(readLocalWorkspaceHandoff()).toBe('abc123de');
     expect(app.state().publishing).toBe(true);
   } finally { await app.unmount(); }
@@ -78,7 +77,29 @@ it('does not navigate or record a handoff for a retired request even if its tran
   release();
   await pending;
   expect(readLocalWorkspaceHandoff()).toBeNull();
-  expect(replace.mock.calls.length).toBe(0);
+  expect(openRoom).not.toHaveBeenCalled();
+});
+
+it('keeps editing local if a layout write or composition is still pending at either boundary', async () => {
+  let editing = true;
+  const app = await mount(() => editing);
+  try {
+    await act(async () => app.state().promote('share'));
+    expect(createRoom).not.toHaveBeenCalled();
+    expect(app.state().publishing).toBe(false);
+    editing = false;
+    const release = holdCreation();
+    await act(async () => {
+      const promotion = app.state().promote('agent');
+      await vi.waitFor(() => expect(createRoom).toHaveBeenCalledOnce());
+      editing = true;
+      release();
+      await promotion;
+    });
+    expect(app.state().promotionError).toContain('changed while publishing');
+    expect(readLocalWorkspaceHandoff()).toBeNull();
+    expect(openRoom).not.toHaveBeenCalled();
+  } finally { await app.unmount(); }
 });
 
 it('drops a failed agent purpose before an ordinary Share retry', async () => {
@@ -92,7 +113,7 @@ it('drops a failed agent purpose before an ordinary Share retry', async () => {
     const release = holdCreation();
     release();
     await act(async () => app.state().promote('share'));
-    expect(replace.mock.calls.length).toBe(1);
-    expect(hasAgentSetupHint(new URL(replace.mock.calls[0]![0], 'https://charts.test').hash)).toBe(false);
+    expect(openRoom.mock.calls.length).toBe(1);
+    expect(hasAgentSetupHint(new URL(openRoom.mock.calls[0]![0], 'https://charts.test').hash)).toBe(false);
   } finally { await app.unmount(); }
 });

@@ -33,6 +33,7 @@ describe('DragLayoutCommitter', () => {
 
     committer.setAllowedNodeIds(['A']);
     expect(committer.update({ A: { x: 12, y: 22 }, B: { x: 32, y: 42 } })).toBe(false);
+    expect(committer.isIdle()).toBe(false);
 
     // Reintroducing the previous source membership must not revive the old
     // React Flow drag group. Only a fresh drag start may establish one.
@@ -40,9 +41,12 @@ describe('DragLayoutCommitter', () => {
     expect(committer.update({ A: { x: 13, y: 23 }, B: { x: 33, y: 43 } })).toBe(false);
     vi.advanceTimersByTime(120);
     expect(commits).toEqual([{ A: { x: 10, y: 20 } }]);
+    expect(committer.isIdle()).toBe(true);
 
     expect(committer.begin(['A'])).toBe(true);
+    expect(committer.isIdle()).toBe(false);
     expect(committer.finish({ A: { x: 14, y: 24 } })).toBe(true);
+    expect(committer.isIdle()).toBe(true);
     expect(commits).toEqual([{ A: { x: 10, y: 20 } }, { A: { x: 14, y: 24 } }]);
     vi.useRealTimers();
   });

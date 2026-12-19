@@ -1993,6 +1993,15 @@ code {
   right: 10px;
 }
 
+.workspace-promotion-error {
+  margin: 0;
+  padding: 5px 12px;
+  background: var(--status-danger-surface);
+  color: var(--status-danger-text);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
 .workspace-flyout {
   position: absolute;
   top: 0;
@@ -2135,6 +2144,9 @@ code {
 
 .workspace-source-status {
   display: grid;
+  max-height: min(10rem, 16dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
   gap: 3px;
   padding: 9px 18px;
   border-bottom: 1px solid var(--status-danger-border);
@@ -3672,6 +3684,19 @@ body:has(.overlay-toolbar-inspector) :is(.workspace-onboarding, .canvas-empty-ch
   .workspace-promotion-error { grid-area: 2 / 1 / auto / -1; }
   .workspace-main { grid-area: 3 / 1 / auto / -1; }
   .workspace-footer { grid-area: 4 / 1 / auto / -1; }
+
+  .workspace-source-flyout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+  }
+  .workspace-source-flyout .workspace-flyout-header { grid-area: 1 / 1 / auto / -1; min-height: 46px; }
+  .workspace-flyout-meta { min-width: 0; padding-inline: 12px 0; }
+  .workspace-flyout-meta > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .workspace-flyout-meta > span:last-child { flex: none; }
+  .workspace-source-github-copy { min-height: 46px; padding: 0 12px; }
+  .workspace-source-status { grid-area: 3 / 1 / auto / -1; padding: 4px 12px; }
+  .workspace-flyout-editor { grid-area: 4 / 1 / auto / -1; min-width: 0; }
 }
 
 /* Native workspace presentation. Feature owners retain drafts, requests and geometry. */

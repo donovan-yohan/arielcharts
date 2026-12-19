@@ -15,7 +15,7 @@ import {
   type BrowserHarness,
 } from './e2e/support/browser.ts';
 import { assert, describeError } from './e2e/support/assert.ts';
-import { AGENT_TRIGGER, agentDialog, expectAgentHeader, expectAgentPromotion, expectPrivatePrompt } from './e2e/support/agent-setup.ts';
+import { AGENT_TRIGGER, agentDialog, expectAgentHeader, expectAgentPromotion, expectAgentRetry, expectPrivatePrompt } from './e2e/support/agent-setup.ts';
 import { runHitTargetRegression } from './e2e/support/hit-target-regression.ts';
 import {
   assertAnchorsStable,
@@ -8739,6 +8739,7 @@ async function validateWorkspaceUx(): Promise<void> {
       record(results, 'root shows state-driven local loading, makes no server request or WebSocket, persists an IndexedDB edit across reload with a saved-on-device status, and starts one protected online promotion containing that edit only after explicit share');
       if (!slice || slice === 'agent') {
         await expectAgentPromotion(browser, baseUrl, serverUrl);
+        await expectAgentRetry(browser, baseUrl, serverUrl);
         record(results, 'local agent consent, editable stale promotion, protected one-shot setup and responsive private prompt recovery');
       }
       if (slice !== 'agent') {

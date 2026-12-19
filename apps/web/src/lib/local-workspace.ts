@@ -155,13 +155,15 @@ export type LocalWorkspacePromotionResult<Room> =
 export async function publishLocalWorkspace<Room>(
   doc: Y.Doc,
   createRoom: (bundle: Awaited<ReturnType<typeof decodeWorkspaceBundleEnvelope>>) => Promise<Room>,
+  hasPendingEdits: () => boolean = () => false,
 ): Promise<LocalWorkspacePromotionResult<Room>> {
   const scope = captureWorkspaceConsentScope(doc, LOCAL_WORKSPACE_ID);
   const snapshot = snapshotWorkspaceBundle(doc);
   const bundle = await decodeWorkspaceBundleEnvelope(await encodeWorkspaceBundle(snapshot));
-  if (!isWorkspaceConsentScopeCurrent(scope, doc, LOCAL_WORKSPACE_ID)) return { status: 'changed-before-request' };
+  const ready = () => !hasPendingEdits() && isWorkspaceConsentScopeCurrent(scope, doc, LOCAL_WORKSPACE_ID);
+  if (!ready()) return { status: 'changed-before-request' };
   const room = await createRoom(bundle);
-  if (!isWorkspaceConsentScopeCurrent(scope, doc, LOCAL_WORKSPACE_ID)) return { status: 'changed-during-request' };
+  if (!ready()) return { status: 'changed-during-request' };
   return { status: 'published', room };
 }
 

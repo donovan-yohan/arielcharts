@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { assert } from './assert.ts';
 import { DESKTOP_VIEWPORT, MOBILE_LANDSCAPE_VIEWPORT, MOBILE_VIEWPORT, NARROW_MOBILE_VIEWPORT, TABLET_VIEWPORT, saveScreenshot, type BrowserHarness } from './browser.ts';
 import { assertContainedInViewport, assertContrastAtLeast, assertTouchTarget, verifiedClick } from './interactions.ts';
-import { canonicalSource, closeFlyout, replaceSource } from './workspace.ts';
+import { canonicalSource, closeFlyout, ensureSourceFlyoutOpen, replaceSource, waitForSource } from './workspace.ts';
 
 export const AGENT_TRIGGER = 'workspace-agent-trigger';
 export const agentDialog = (page: Page) => page.getByRole('dialog', { name: 'Work with an agent', exact: true });
@@ -66,6 +66,44 @@ export async function expectPrivatePrompt(page: Page, modal: Locator, mcpUrl: st
     await receipt.evaluate(({ restore }) => restore());
     await receipt.dispose();
   }
+}
+
+export async function expectAgentRetry(browser: BrowserHarness, baseUrl: string, serverUrl: string): Promise<void> {
+  const { context, page } = await browser.newPage({ width: 667, height: 375 }, { hasTouch: true });
+  const draft = 'flowchart LR\n A --> B';
+  const revised = `${draft}\n B --> C[Retried]`;
+  const create = agentDialog(page).getByRole('button', { name: 'Create private room' });
+  try {
+    await page.goto(baseUrl);
+    await replaceSource(page, draft);
+    await page.route(`${serverUrl}/api/rooms`, (route) => route.abort(), { times: 1 });
+    await page.getByTestId(AGENT_TRIGGER).tap();
+    await create.tap();
+    await expect(page.getByTestId('workspace-promotion-error')).toBeVisible();
+    const scroller = page.getByTestId('editor-root').locator('.cm-scroller');
+    for (const viewport of [{ width: 667, height: 375 }, { width: 568, height: 320 }]) {
+      await page.setViewportSize(viewport);
+      await expect(scroller).toHaveCount(1);
+      const bounds = await scroller.boundingBox();
+      assert(bounds && bounds.height >= 44, `Failed promotion left ${bounds?.height ?? 0}px for Source at ${viewport.width}.`);
+      await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      await expect(page.locator('.cm-content')).toBeFocused();
+      await saveScreenshot(page, `agent-retry-${viewport.width}`);
+    }
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText('B --> C[Retried]');
+    await waitForSource(page, revised);
+    await closeFlyout(page, 'source');
+    await ensureSourceFlyoutOpen(page);
+    await waitForSource(page, revised);
+    await page.getByTestId(AGENT_TRIGGER).tap();
+    await create.tap();
+    await expect(agentDialog(page).getByRole('button', { name: 'Copy prompt' })).toBeVisible({ timeout: 15_000 });
+    await page.keyboard.press('Escape');
+    await ensureSourceFlyoutOpen(page);
+    await waitForSource(page, revised);
+  } finally { await context.close(); }
 }
 
 export async function expectAgentPromotion(browser: BrowserHarness, baseUrl: string, serverUrl: string): Promise<void> {
@@ -150,11 +188,25 @@ export async function expectAgentPromotion(browser: BrowserHarness, baseUrl: str
     await author.goto(baseUrl);
     await expectAgentHeader(author, 'local desktop');
     await saveScreenshot(author, 'agent-local-desktop');
+    const published = 'flowchart LR\n A --> B[Published]';
+    await replaceSource(author, published);
+    await waitForSource(author, published);
+    let resume!: () => void;
+    const navigationHeld = new Promise<void>((resolve) => { resume = resolve; });
+    const isDestination = (url: URL) => url.pathname.startsWith('/s/');
+    await author.route(isDestination, async (route) => { await navigationHeld; await route.continue(); });
     await author.getByTestId(AGENT_TRIGGER).click();
-    await Promise.all([
-      author.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/access')),
-      agentDialog(author).getByRole('button', { name: 'Create private room' }).click(),
-    ]);
+    try {
+      await Promise.all([
+        author.waitForRequest((request) => isDestination(new URL(request.url()))),
+        agentDialog(author).getByRole('button', { name: 'Create private room' }).click(),
+      ]);
+      await expect(author.locator('.cm-content')).toHaveCount(0);
+      await expect(author.getByTestId('canvas-first-workspace')).toHaveCount(0);
+      await expect(author.getByTestId('local-workspace-handoff-loader')).toBeVisible();
+      await author.keyboard.insertText('Late edit');
+    } finally { resume(); }
+    await expect.poll(() => exchanges).toBe(1);
     await expect(author.getByRole('heading', { name: 'Checking room access…' })).toBeVisible();
     await expect(agentDialog(author)).toHaveCount(0);
     await expect(author.getByTestId('canvas-first-workspace')).toHaveCount(0);
@@ -171,6 +223,9 @@ export async function expectAgentPromotion(browser: BrowserHarness, baseUrl: str
     await saveScreenshot(author, 'agent-promoted');
     await author.keyboard.press('Escape');
     await expect(author.getByTestId(AGENT_TRIGGER)).toBeFocused();
+    await ensureSourceFlyoutOpen(author);
+    await waitForSource(author, published);
+    await closeFlyout(author, 'source');
     for (const viewport of [DESKTOP_VIEWPORT, TABLET_VIEWPORT, MOBILE_VIEWPORT, NARROW_MOBILE_VIEWPORT, MOBILE_LANDSCAPE_VIEWPORT]) {
       await author.setViewportSize(viewport);
       await author.emulateMedia({ colorScheme: viewport.width === 320 || viewport.width === 1440 ? 'dark' : 'light' });

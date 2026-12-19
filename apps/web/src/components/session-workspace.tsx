@@ -4,7 +4,7 @@ import type { ActivityEvent, AwarenessState, CanvasAwarenessState, CanvasInkPrev
 import { APP_NAME, CHOOSER_STARTER_TEMPLATES, getStarterTemplate } from '@arielcharts/shared';
 import { basicSetup } from 'codemirror';
 import mermaid from 'mermaid';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
@@ -167,7 +167,7 @@ import {
 } from '../lib/canvas-presence';
 import { LaserPresencePublisher } from '../lib/laser-presence-publisher';
 import { getSafeSessionStorage, readLaserSequenceHighWater, writeLaserSequenceHighWater } from '../lib/laser-sequence-storage';
-import { coerceCanvasToolForRenderer, getMermaidCanvasTool, shouldClearCanvasSelectionForPointerTarget, type CanvasTool } from '../lib/canvas-interaction-state';
+import { coerceCanvasToolForRenderer, shouldClearCanvasSelectionForPointerTarget, type CanvasTool } from '../lib/canvas-interaction-state';
 import { usePresenterFollow } from '../lib/use-presenter-follow';
 
 const DIAGRAMS_KEY = 'diagrams';
@@ -616,7 +616,6 @@ export function SessionWorkspace({
     diagramCameraSessionRef.current = { cameras: new Map<string, CanvasCameraState>(), sessionId };
   }
   const flyoutOriginRef = useRef<HTMLButtonElement | null>(null);
-  const pendingFlyoutReturnFocusRef = useRef<HTMLButtonElement | null>(null);
   const activityCloseRef = useRef<HTMLButtonElement | null>(null);
   const connectModalCloseRef = useRef<HTMLButtonElement | null>(null);
   const connectModalDialogRef = useRef<HTMLDivElement | null>(null);
@@ -1158,7 +1157,6 @@ export function SessionWorkspace({
   }, [activeDiagram, collaboration]);
 
   const closeFlyout = useCallback(() => {
-    pendingFlyoutReturnFocusRef.current = flyoutOriginRef.current;
     if (historyPreview !== null) {
       setAwaitingLivePreviewAfterHistory(true);
     }
@@ -2005,21 +2003,11 @@ export function SessionWorkspace({
     return () => { document.removeEventListener('keydown', handleKeyDown); };
   }, [closeFlyout, openFlyout]);
 
-  useEffect(() => {
-    if (openFlyout !== null) {
-      return;
-    }
-    const origin = pendingFlyoutReturnFocusRef.current;
-    if (!origin) {
-      return;
-    }
-    const frame = window.requestAnimationFrame(() => {
-      pendingFlyoutReturnFocusRef.current = null;
-      if (origin.isConnected) {
-        origin.focus({ preventScroll: true });
-      }
-    });
-    return () => { window.cancelAnimationFrame(frame); };
+  useLayoutEffect(() => {
+    if (openFlyout !== null) return;
+    const origin = flyoutOriginRef.current;
+    flyoutOriginRef.current = null;
+    if (origin?.isConnected) origin.focus({ preventScroll: true });
   }, [openFlyout]);
 
   useEffect(() => {
@@ -2677,7 +2665,7 @@ export function SessionWorkspace({
             emptyMessage={canvasGuidance.emptyMessage}
             emptyState={canvasGuidance.emptyState}
             graph={renderedPreview?.flowchartSnapshot ?? null}
-            interactionMode={getMermaidCanvasTool(canvasTool, isFlowchart)}
+            canvasTool={coerceCanvasToolForRenderer(canvasTool, isFlowchart)}
             isFlowchart={isFlowchart}
             mermaidSource={renderedMermaidText}
             isSequence={isSequence}
@@ -2772,8 +2760,6 @@ export function SessionWorkspace({
               onCommitComposition: overlayController.commitComposition,
               onAddStroke: overlayController.addStroke,
               onInkPreview: historyPreview === null ? handleInkPreviewChange : () => undefined,
-              tool: coerceCanvasToolForRenderer(canvasTool, isFlowchart),
-              onToolChange: handleCanvasToolChange,
               nextInkPreviewSequence,
               remoteInkPreviews: historyPreview === null ? remoteCanvasPresence.flatMap((presence) => presence.canvas.ink_preview ? [{ id: String(presence.client_id), color: presence.participant.color, preview: presence.canvas.ink_preview }] : []) : [],
               onboardingRequest: onboardingRequest?.diagramId === activeDiagramId ? onboardingRequest : null,
@@ -3193,7 +3179,6 @@ export function SessionWorkspace({
               const queue = mutationQueueRef.current;
               if (queue) runVisualSourceMutation(queue.groupNodes(ids, label));
             }}
-            onInteractionModeChange={handleCanvasToolChange}
             onCanvasToolChange={handleCanvasToolChange}
             onNodeDrag={handleNodeDrag}
             onNodeDragStart={handleNodeDragStart}

@@ -536,22 +536,25 @@ async function validate() {
     && simplifyPass
     && simplifyPreservedSource
     && simplifyActionDisappeared
-    && typeof simplifyHint === 'string' && simplifyHint.includes('(S)')
+    && simplifyHint === 'Simplify layout — S'
     && simplifyKeptCanvasMounted;
   results.push({ test: 'reactflow simplify layout keyboard shortcut', pass: simplifyLayoutPass });
   console.log(`   Simplified with S: ${simplifyLayoutPass} — ${simplifyLayoutPass ? 'PASS' : 'FAIL'}`);
 
-  // --- Test: fixed add-node toolbar ---
-  console.log('\n7. Testing fixed add-node toolbar...');
+  console.log('\n7. Testing custom node creation...');
   const toolbarCountBefore = await nodeTargetLocator(page).count();
+  const moreTools = page.getByTestId('overlay-toolbar-more-toggle');
+  if (await moreTools.getAttribute('aria-expanded') === 'false') await moreTools.click();
+  await page.getByRole('button', { name: 'Add custom node' }).click();
   await page.locator('input[aria-label="New node label"]').fill('UI Node');
   await page.locator('select[aria-label="New node shape"]').selectOption('round');
-  await page.locator('button[aria-label="Add node to Mermaid text"]').click({ timeout: 5000 });
+  await page.getByRole('dialog', { name: 'Add custom node' }).getByRole('button', { name: 'Add node' }).click();
+  await moreTools.click();
   await page.waitForTimeout(3000);
   const toolbarCountAfter = await nodeTargetLocator(page).count();
   const toolbarEditorText = await page.locator('.cm-content').textContent();
   const fixedToolbarPass = toolbarCountAfter > toolbarCountBefore && (toolbarEditorText?.includes('UI Node') ?? false);
-  results.push({ test: 'fixed add-node toolbar', pass: fixedToolbarPass });
+  results.push({ test: 'custom node creation', pass: fixedToolbarPass });
   console.log(`   Nodes before/after: ${toolbarCountBefore}/${toolbarCountAfter}`);
   console.log(`   Editor contains "UI Node": ${toolbarEditorText?.includes('UI Node') ?? false}`);
   console.log(`   Fixed toolbar added node: ${fixedToolbarPass} — ${fixedToolbarPass ? 'PASS' : 'FAIL'}`);
@@ -603,9 +606,7 @@ async function validate() {
   const nodeCountBefore = await nodeTargetLocator(page).count();
   console.log(`   Nodes before: ${nodeCountBefore}`);
 
-  // Click "Add node" button on the node toolbar
-  await clickFirstNodeTarget(page);
-  await page.locator('button[aria-label="Add node"]').click({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Add flowchart node', exact: true }).click({ timeout: 5000 });
   // Wait for mermaid to re-render with the new node
   await page.waitForTimeout(3000);
 

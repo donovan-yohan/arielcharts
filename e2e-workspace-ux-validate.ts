@@ -5078,8 +5078,8 @@ async function expectThemeContract(page: Page): Promise<void> {
   await page.locator('html[data-theme="dark"]').waitFor({ state: 'attached', timeout: 5_000 });
   await page.reload({ waitUntil: 'domcontentloaded' });
   assert(await page.evaluate(() => window.localStorage.getItem('arielcharts.theme.v1')) === 'system', 'System theme preference did not persist across reload.');
-  const canvas = page.getByTestId('diagram-canvas');
-  assertExactColor(await canvas.evaluate((node) => getComputedStyle(node).backgroundColor), 'rgb(0, 0, 0)', 'System dark canvas after reload');
+  await waitForWorkspaceProviderSync(page);
+  await expect(page.getByTestId('diagram-canvas'), 'System dark canvas after reload').toHaveCSS('background-color', 'rgb(0, 0, 0)');
   await selectThemePreference(page, 'system');
 }
 
@@ -6530,6 +6530,9 @@ H,I,1`;
     ]);
     return !!tools && !!panel && !!camera && panel.y >= tools.y + tools.height && panel.y + panel.height <= camera.y;
   }, { message: `${label} Cynefin recovery panel must clear both toolbars.` }).toBe(true);
+  const canvas = page.getByTestId('diagram-canvas');
+  await expect(canvas).toHaveCSS('touch-action', 'none');
+  await expect(canvas).toHaveJSProperty('scrollTop', 0);
   await cynefinPanel
     .getByLabel("New Cynefin transition target")
     .selectOption("clear");

@@ -110,8 +110,8 @@ describe('mobile workspace CSS contracts', () => {
 
   it('collapses Export chrome before it can overlap the mobile workspace header', () => {
     expect(mobileCss).toMatch(/\.workspace-topbar\s*\{[^}]*justify-content:\s*flex-start;[^}]*gap:\s*6px;/u);
-    expect(mobileCss).toMatch(/\.workspace-topbar-left\s*\{[^}]*flex:\s*0 1 auto;[^}]*overflow:\s*hidden;/u);
-    expect(mobileCss).toMatch(/\.workspace-topbar-right\s*\{[^}]*flex:\s*1 1 auto;[^}]*margin-left:\s*auto;/u);
+    expect(css).toMatch(/\.workspace-topbar-right\s*\{\s*flex:\s*none;/u);
+    expect(css).toMatch(/@container wordmark [^{]*\{\s*\.workspace-logo-full\s*\{\s*display:\s*none;/u);
     expect(css).not.toContain('.workspace-presence-avatars');
     expect(mobileCss).toMatch(/\.workspace-export-menu > \.workspace-icon-button\s*\{[^}]*width:\s*44px;[^}]*min-width:\s*44px;[^}]*justify-content:\s*center;/u);
     expect(mobileCss).toMatch(/\.presenter-mobile-menu summary\s*\{[^}]*width:\s*44px;[^}]*min-width:\s*44px;[^}]*font-size:\s*0;/u);

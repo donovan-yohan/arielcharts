@@ -91,7 +91,7 @@ export function WorkspaceExportMenu({ activeDiagramName, mermaidSource, mermaidS
       <p>{candidate.fileName} will replace {candidate.count} current diagram{candidate.count === 1 ? '' : 's'}.</p>
       <p>This replaces all diagrams, their order, and canvas notes, drawings, and layers in this workspace. Room access and revision history are not imported.</p>
     </WorkspaceConfirmation> : null}
-    <WorkspaceButton ref={triggerRef} aria-expanded={expanded} aria-haspopup="menu" className="workspace-icon-button workspace-touch-label" data-touch-label="Export" onClick={() => setExpanded((value) => !value)} title="Export or import workspace" type="button">
+    <WorkspaceButton ref={triggerRef} aria-label="Export" aria-expanded={expanded} aria-haspopup="menu" className="workspace-icon-button workspace-touch-label" data-touch-label="Export" onClick={() => setExpanded((value) => !value)} title="Export or import workspace" type="button">
       <Download aria-hidden="true" size={16} /><span>Export</span>
     </WorkspaceButton>
     {expanded ? <div aria-label="Export and import workspace" className="workspace-export-popover" role="menu">

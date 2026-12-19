@@ -53,6 +53,41 @@ export async function ensureFlyout(page: Page, kind: 'source' | 'activity'): Pro
   return flyout;
 }
 
+export async function assertActiveTabVisible(page: Page, label: string): Promise<void> {
+  const activeTab = page.locator('[role="tab"][aria-selected="true"]');
+  await activeTab.waitFor({ state: 'visible', timeout: 15_000 });
+  let geometry: { scrollerLeft: number; scrollerRight: number; tabLeft: number; tabRight: number; labelWidth: number; requiredWidth: number } | null = null;
+  try {
+    await expect.poll(async () => {
+      geometry = await activeTab.evaluate((tab) => {
+        const scroller = tab.closest('[data-testid="diagram-tab-bar"]')?.querySelector('.workspace-diagram-tab-scroller');
+        if (!(scroller instanceof HTMLElement)) {
+          throw new Error('The active diagram tab has no scroll container.');
+        }
+        const tabContainer = tab.closest('.workspace-diagram-tab');
+        if (!(tabContainer instanceof HTMLElement)) {
+          throw new Error('The active diagram tab has no action container.');
+        }
+        const name = tab.querySelector('span:last-child')!;
+        const tabRect = tabContainer.getBoundingClientRect();
+        const scrollerRect = scroller.getBoundingClientRect();
+        return {
+          scrollerLeft: scrollerRect.left,
+          scrollerRight: scrollerRect.right,
+          tabLeft: tabRect.left,
+          tabRight: tabRect.right,
+          labelWidth: name.clientWidth,
+          requiredWidth: Math.min(name.scrollWidth, 48),
+        };
+      });
+      return geometry.tabLeft >= geometry.scrollerLeft - 1 && geometry.tabRight <= geometry.scrollerRight + 1
+        && geometry.labelWidth >= geometry.requiredWidth;
+    }, { message: `${label} active diagram tab is clipped inside its overflow scroller.`, timeout: 5_000 }).toBe(true);
+  } catch (error) {
+    throw new Error(`${label} active tab or its actions remained clipped in the overflow scroller: ${JSON.stringify(geometry)}.`, { cause: error });
+  }
+}
+
 export async function closeFlyout(page: Page, kind: 'source' | 'activity'): Promise<void> {
   const toggle = page.getByTestId(`${kind}-flyout-toggle`);
   if (await toggle.getAttribute('aria-expanded') === 'true') {

@@ -88,6 +88,17 @@ export function getRoomSharePath(sessionId: string, roomKey: string): string {
   return `${getSessionRoomPath(sessionId)}#roomKey=${encodeURIComponent(roomKey)}`;
 }
 
+export type PromotionPurpose = 'share' | 'agent';
+
+export function getRoomPromotionPath(room: CreatedRoom, purpose: PromotionPurpose): string {
+  const path = getRoomSharePath(room.sessionId, room.roomKey);
+  return purpose === 'agent' ? `${path}&setup=agent` : path;
+}
+
+export function hasAgentSetupHint(hash: string): boolean {
+  return new URLSearchParams(hash.replace(/^#/, '')).get('setup') === 'agent';
+}
+
 export function getRoomShareUrl(origin: string, sessionId: string, roomKey: string): string {
   const url = new URL(getSessionRoomPath(sessionId), origin);
   url.hash = `roomKey=${encodeURIComponent(roomKey)}`;
@@ -108,7 +119,7 @@ export function clearRoomKeyFragment(
   location: Pick<Location, 'hash' | 'pathname' | 'search'>,
   history: Pick<History, 'replaceState' | 'state'>,
 ): void {
-  if (readRoomKeyFragment(location.hash) === null) {
+  if (readRoomKeyFragment(location.hash) === null && !hasAgentSetupHint(location.hash)) {
     return;
   }
   history.replaceState(history.state, '', `${location.pathname}${location.search}`);

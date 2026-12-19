@@ -44,6 +44,10 @@ export class DragLayoutCommitter {
     this.clearTimerWhenIdle();
   }
 
+  isIdle(): boolean {
+    return this.activeNodeIds === null && this.timer === null;
+  }
+
   begin(nodeIds: Iterable<string>): boolean {
     if (this.destroyed) {
       return false;

@@ -15,6 +15,7 @@ import {
   type BrowserHarness,
 } from './e2e/support/browser.ts';
 import { assert, describeError } from './e2e/support/assert.ts';
+import { AGENT_TRIGGER, agentDialog, expectAgentHeader, expectAgentPromotion, expectAgentRetry, expectPrivatePrompt } from './e2e/support/agent-setup.ts';
 import { runHitTargetRegression } from './e2e/support/hit-target-regression.ts';
 import {
   assertAnchorsStable,
@@ -49,6 +50,7 @@ import {
   FLOWCHART_FIXTURE,
   INVALID_MERMAID_FIXTURE,
   activeTabName,
+  assertActiveTabVisible,
   canonicalSource,
   closeFlyout,
   createDiagramFromTemplate,
@@ -5189,10 +5191,9 @@ async function expectMermaidSyntaxHighlighting(page: Page, mcp: ModernMcpClient,
   }, { message: 'Syntax-highlighted source did not reach the shared Yjs session.', timeout: 15_000 }).toBe(expected);
 }
 
-async function openAgentConnectionModal(page: Page, actionLabel: 'Connect my agent' | 'Connection details'): Promise<Locator> {
-  const settings = await openWorkspaceSettings(page);
-  await verifiedClick(page, settings.getByRole('button', { name: actionLabel, exact: true }), `settings ${actionLabel} action`);
-  const modal = page.getByRole('dialog', { name: 'Agent connection', exact: true });
+async function openAgentConnectionModal(page: Page): Promise<Locator> {
+  await verifiedClick(page, page.getByTestId(AGENT_TRIGGER), 'Work with an agent');
+  const modal = agentDialog(page);
   await modal.waitFor({ state: 'visible', timeout: 15_000 });
   await waitForFocusedLocator(page, modal.getByRole('button', { name: 'Close', exact: true }), 'Opening agent connection modal');
   return modal;
@@ -5206,63 +5207,56 @@ async function expectAgentConnectionModal(
   expectedKeyAvailability: 'in-memory' | 'cookie-only',
 ): Promise<void> {
   await ensureFlyout(page, 'source');
-  const zeroAgentModal = await openAgentConnectionModal(page, 'Connect my agent');
+  const zeroAgentModal = await openAgentConnectionModal(page);
   const zeroAgentDetails = zeroAgentModal.getByTestId('agent-connection-details');
-  assert(/Session status\s+(Connected|Connecting|Reconnecting|Disconnected)/u.test(await zeroAgentDetails.innerText()),
-    `Agent connection modal omitted the session status: ${JSON.stringify(await zeroAgentDetails.innerText())}.`);
-  assert(/Agents\s+0 MCP agents in this workspace/u.test(await zeroAgentDetails.innerText()),
-    `Agent connection modal omitted the zero-agent detail: ${JSON.stringify(await zeroAgentDetails.innerText())}.`);
-  const prompt = zeroAgentModal.locator('.modal-prompt-text');
+  await expect(zeroAgentDetails.locator('p')).toHaveText([
+    /^Room connection: (Connected|Connecting|Reconnecting|Offline)$/u,
+    '0 MCP agents in this workspace',
+  ]);
+  const copyAction = zeroAgentModal.getByRole('button', { name: 'Copy prompt', exact: true });
   await saveScreenshot(page, 'issue-28-agent-connection-modal');
   const closeAction = zeroAgentModal.getByRole('button', { name: 'Close', exact: true });
   if (expectedKeyAvailability === 'in-memory') {
-    assert(await prompt.count() === 1, 'Fragment-derived room key was not available for the agent bearer prompt.');
-    assert((await prompt.innerText()).includes('First call getSession'), 'Agent connection modal omitted the current-session MCP prompt.');
-    const copyAction = zeroAgentModal.locator('.modal-prompt-copy');
-    await verifiedClick(page, copyAction, 'agent prompt copy action');
-    await page.waitForFunction(() => /^(copied|copy failed)$/iu.test(document.querySelector('.modal-prompt-copy')?.textContent ?? ''), undefined, { timeout: 5_000 });
+    await expectPrivatePrompt(page, zeroAgentModal, mcpUrl);
     await closeAction.press('Shift+Tab');
     await waitForFocusedLocator(page, copyAction, 'Reverse Tab wrapping in agent connection modal');
     await copyAction.press('Tab');
     await waitForFocusedLocator(page, closeAction, 'Forward Tab wrapping in agent connection modal');
   } else {
-    assert(await prompt.count() === 0, 'Cookie-only reload rendered a raw room-key agent prompt.');
-    await zeroAgentModal.getByText(/no shareable key in memory/i).waitFor({ state: 'visible', timeout: 5_000 });
+    await expect(copyAction).toHaveCount(0);
+    await expect(zeroAgentModal).toContainText('Reopen the original private link');
+    await expect(zeroAgentModal.getByRole('button', { name: 'Open Settings' })).toBeVisible();
   }
   await page.keyboard.press('Escape');
   await zeroAgentModal.waitFor({ state: 'detached', timeout: 15_000 });
-  await waitForFocusedTestId(page, SETTINGS_TRIGGER_TEST_ID, 'Escaping agent connection modal');
+  await waitForFocusedTestId(page, AGENT_TRIGGER, 'Escaping agent connection modal');
   await page.getByTestId('source-flyout').waitFor({ state: 'visible', timeout: 15_000 });
   await closeFlyout(page, 'source');
 
-  const backdropModal = await openAgentConnectionModal(page, 'Connect my agent');
-  await page.locator('.modal-backdrop').click({ position: { x: 4, y: 4 } });
+  const backdropModal = await openAgentConnectionModal(page);
+  await page.mouse.click(4, 4);
   await backdropModal.waitFor({ state: 'detached', timeout: 15_000 });
-  await waitForFocusedTestId(page, SETTINGS_TRIGGER_TEST_ID, 'Backdrop-closing agent connection modal');
+  await waitForFocusedTestId(page, AGENT_TRIGGER, 'Backdrop-closing agent connection modal');
 
-  const closeButtonModal = await openAgentConnectionModal(page, 'Connect my agent');
+  const closeButtonModal = await openAgentConnectionModal(page);
   await verifiedClick(page, closeButtonModal.getByRole('button', { name: 'Close', exact: true }), 'close agent connection modal');
   await closeButtonModal.waitFor({ state: 'detached', timeout: 15_000 });
-  await waitForFocusedTestId(page, SETTINGS_TRIGGER_TEST_ID, 'Closing agent connection modal');
+  await waitForFocusedTestId(page, AGENT_TRIGGER, 'Closing agent connection modal');
 
   const agent = await connectAgentPresence(mcpUrl, sessionId, roomCookie, new URL(page.url()).origin);
   try {
-    const settings = await openWorkspaceSettings(page);
-    await page.waitForFunction(() => document.querySelector('[data-testid="workspace-agent-status"]')?.textContent?.includes('1 MCP agent in this workspace') ?? false, undefined, { timeout: 15_000 });
-    await settings.getByRole('button', { name: 'Connection details', exact: true }).waitFor({ state: 'visible', timeout: 5_000 });
-    await closeWorkspaceSettings(page);
-    const activeAgentModal = await openAgentConnectionModal(page, 'Connection details');
+    const activeAgentModal = await openAgentConnectionModal(page);
     const activeAgentDetails = activeAgentModal.getByTestId('agent-connection-details');
-    assert(/Agents\s+1 MCP agent in this workspace/u.test(await activeAgentDetails.innerText()),
-      `Agent connection modal omitted the active-agent detail: ${JSON.stringify(await activeAgentDetails.innerText())}.`);
+    await expect(activeAgentDetails.locator('p').last()).toHaveText('1 MCP agent in this workspace', { timeout: 15_000 });
     await page.keyboard.press('Escape');
     await activeAgentModal.waitFor({ state: 'detached', timeout: 15_000 });
-    await waitForFocusedTestId(page, SETTINGS_TRIGGER_TEST_ID, 'Escaping active-agent connection details');
+    await waitForFocusedTestId(page, AGENT_TRIGGER, 'Escaping active-agent connection details');
   } finally {
     agent.destroy();
-    const settings = await openWorkspaceSettings(page);
-    await expect(settings.getByTestId('workspace-agent-status')).not.toContainText('MCP agent in this workspace', { timeout: 15_000 });
-    await closeWorkspaceSettings(page);
+    const modal = await openAgentConnectionModal(page);
+    await expect(modal.getByTestId('agent-connection-details')).toContainText('0 MCP agents in this workspace', { timeout: 15_000 });
+    await page.keyboard.press('Escape');
+    await waitForFocusedTestId(page, AGENT_TRIGGER, 'Leaving agent details after disconnect');
   }
 }
 
@@ -5275,14 +5269,12 @@ async function expectWorkspaceSettings(page: Page, mcpUrl: string, sessionId: st
   const nameInput = dialog.getByRole('textbox', { name: 'Display name', exact: true });
   await waitForFocusedLocator(page, nameInput, 'Opening workspace settings');
   await dialog.getByRole('heading', { name: 'You', exact: true }).waitFor({ state: 'visible', timeout: 5_000 });
-  await dialog.getByRole('heading', { name: /^Agent/u }).waitFor({ state: 'visible', timeout: 5_000 });
+  await expect(dialog.getByRole('heading', { name: 'Room access' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: /^Agent/u })).toHaveCount(0);
   await dialog.getByRole('group', { name: 'Appearance', exact: true }).waitFor({ state: 'visible', timeout: 5_000 });
-  const status = dialog.getByTestId('workspace-agent-status');
-  await status.waitFor({ state: 'visible', timeout: 5_000 });
-  assert(/ready for agents|connecting session|reconnecting session|session offline|mcp agents? working/iu.test(await status.innerText()),
-    `Workspace settings agent status does not communicate session state: ${JSON.stringify(await status.innerText())}.`);
-  const agentAction = dialog.getByRole('button', { name: /^(Connect my agent|Connection details)$/u });
-  await assertHitTarget(page, agentAction, 'workspace settings agent action');
+  await expect(dialog.getByRole('button', { name: /agent/iu })).toHaveCount(0);
+  const agentAction = page.getByTestId(AGENT_TRIGGER);
+  await assertHitTarget(page, agentAction, 'workspace header agent action');
   for (const preference of ['System', 'Light', 'Dark']) {
     await dialog.getByRole('radio', { name: new RegExp(`^${preference}(?:\\s|$)`, 'u') }).waitFor({ state: 'visible', timeout: 5_000 });
   }
@@ -5309,13 +5301,15 @@ async function expectWorkspaceSettings(page: Page, mcpUrl: string, sessionId: st
   assert(await escapedInput.inputValue() === savedName, 'Cancelling display-name edit changed the saved value.');
   const draftName = 'Draft survives agent presence';
   await escapedInput.fill(draftName);
+  const presence = page.getByTestId('presence-bar').getByRole('img', { name: 'E2E agent, agent', exact: true });
   const draftAgent = await connectAgentPresence(mcpUrl, sessionId, roomCookie, new URL(page.url()).origin);
   try {
-    await expect(reopenedAfterCancel.getByTestId('workspace-agent-status')).toContainText('1 MCP agent in this workspace', { timeout: 15_000 });
+    await expect(presence).toBeVisible({ timeout: 15_000 });
     assert(await escapedInput.inputValue() === draftName, 'An unrelated collaboration rerender reset the in-progress display-name draft.');
   } finally {
     draftAgent.destroy();
-    await expect(reopenedAfterCancel.getByTestId('workspace-agent-status')).not.toContainText('MCP agent in this workspace', { timeout: 15_000 });
+    await expect(presence).toHaveCount(0, { timeout: 15_000 });
+    await expect(escapedInput).toHaveValue(draftName);
   }
   await escapedInput.fill('Discarded by escape');
   await expectWorkspaceSettingsDetached(page, 'escape-display-name', async () => {
@@ -6069,6 +6063,7 @@ async function expectResponsiveControls(page: Page, label: string, diagramName: 
     await assertContainedInViewport(page, overflow, `${label} collaborator overflow`);
     await assertHitTarget(page, overflow, `${label} collaborator overflow clear of save status`);
   }
+  await expectAgentHeader(page, label);
   const settingsTrigger = page.getByTestId(SETTINGS_TRIGGER_TEST_ID);
   await assertHitTarget(page, settingsTrigger, `${label} workspace settings trigger`);
   await assertContainedInViewport(page, settingsTrigger, `${label} workspace settings trigger`);
@@ -6088,7 +6083,7 @@ async function expectResponsiveControls(page: Page, label: string, diagramName: 
     for (const [target, targetLabel] of [
       [settings.getByRole('button', { name: 'Cancel', exact: true }), 'cancel display-name edit'],
       [settings.getByRole('button', { name: 'Save name', exact: true }), 'save display name'],
-      [settings.getByRole('button', { name: /^(Connect my agent|Connection details)$/u }), 'agent connection'],
+      [settings.getByRole('button', { name: 'Reset room key', exact: true }), 'room access'],
       [settings.getByRole('textbox', { name: 'Display name', exact: true }), 'display-name input'],
       [settings.locator('.workspace-settings-theme-option').first(), 'System theme option'],
       [settings.locator('.workspace-settings-theme-option').nth(1), 'Light theme option'],
@@ -7057,37 +7052,6 @@ async function assertPhoneSurface(page: Page, label: string, state: string): Pro
   await assertPhoneViewportEvidence(page, label, state);
 }
 
-async function assertActiveTabVisible(page: Page, label: string): Promise<void> {
-  const activeTab = page.locator('[role="tab"][aria-selected="true"]');
-  await activeTab.waitFor({ state: 'visible', timeout: 15_000 });
-  let geometry: { scrollerLeft: number; scrollerRight: number; tabLeft: number; tabRight: number } | null = null;
-  try {
-    await expect.poll(async () => {
-      geometry = await activeTab.evaluate((tab) => {
-        const scroller = tab.closest('[data-testid="diagram-tab-bar"]')?.querySelector('.workspace-diagram-tab-scroller');
-        if (!(scroller instanceof HTMLElement)) {
-          throw new Error('The active diagram tab has no scroll container.');
-        }
-        const tabContainer = tab.closest('.workspace-diagram-tab');
-        if (!(tabContainer instanceof HTMLElement)) {
-          throw new Error('The active diagram tab has no action container.');
-        }
-        const tabRect = tabContainer.getBoundingClientRect();
-        const scrollerRect = scroller.getBoundingClientRect();
-        return {
-          scrollerLeft: scrollerRect.left,
-          scrollerRight: scrollerRect.right,
-          tabLeft: tabRect.left,
-          tabRight: tabRect.right,
-        };
-      });
-      return geometry.tabLeft >= geometry.scrollerLeft - 1 && geometry.tabRight <= geometry.scrollerRight + 1;
-    }, { message: `${label} active diagram tab is clipped inside its overflow scroller.`, timeout: 5_000 }).toBe(true);
-  } catch (error) {
-    throw new Error(`${label} active tab or its actions remained clipped in the overflow scroller: ${JSON.stringify(geometry)}.`, { cause: error });
-  }
-}
-
 async function tapTarget(page: Page, target: Locator, label: string): Promise<void> {
   await assertTouchTarget(page, target, label);
   const box = await target.boundingBox();
@@ -7693,6 +7657,16 @@ async function expectPhoneLiveCodingWorkspace(page: Page, label: string, diagram
   await selectTabByName(page, diagramName);
   await waitForCanvas(page, 'flowchart');
   await assertActiveTabVisible(page, `${label} initial tabs`);
+  const assertAdjacentTab = async (index: number) => {
+    const next = page.getByRole('tab').nth(index);
+    await expect.poll(() => next.evaluate((tab) => {
+      const lane = tab.closest('.workspace-diagram-tab-scroller')!.getBoundingClientRect();
+      const bounds = tab.getBoundingClientRect();
+      return bounds.left >= lane.left && bounds.right <= lane.right;
+    }), { message: `${label} should fit the adjacent catalog tab beside the active diagram, New and Source` }).toBe(true);
+    await assertTouchTarget(page, next, `${label} adjacent catalog tab`);
+  };
+  if (label === 'mobile-390' || label === 'mobile-320') await assertAdjacentTab(1);
   await assertPhoneSurface(page, label, 'canvas');
 
   await expect.poll(async () => (await presenceSignature(page)).length, {
@@ -7752,6 +7726,7 @@ async function expectPhoneLiveCodingWorkspace(page: Page, label: string, diagram
     await blankCreate.click();
     await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length === count + 1, beforeTabCount, { timeout: 15_000 });
     await assertActiveTabVisible(page, `${label} blank-sheet tab`);
+    await assertAdjacentTab(beforeTabCount - 1);
     await assertPhoneSurface(page, label, 'tab-overflow');
     await renameActiveDiagram(page, 'Phone scratchpad');
     await assertActiveTabVisible(page, `${label} renamed tab`);
@@ -8669,11 +8644,12 @@ async function expectLocalFirstWorkspaceEntry(browser: BrowserHarness, baseUrl: 
   assert(typeof payload.session_id === 'string' && /^[A-Za-z0-9_-]{6,64}$/u.test(payload.session_id), 'Explicit local workspace promotion did not return a valid session id.');
   await page.getByTestId('canvas-first-workspace').waitFor({ state: 'visible', timeout: 15_000 });
   await promotionSocket;
+  await expect(agentDialog(page)).toHaveCount(0);
   await ensureSourceFlyoutOpen(page);
   await waitForSource(page, localSource);
   assert(roomCreationRequests === 1, `Explicit share created ${roomCreationRequests} online rooms instead of one.`);
   assert(roomWebSockets === 1, `Promotion opened ${roomWebSockets} online WebSockets instead of one.`);
-  assert(new URL(page.url()).pathname === `/s/${payload.session_id}`, `Promotion did not navigate to the created online room: ${page.url()}.`);
+  assert(new URL(page.url()).pathname === `/s/${payload.session_id}`, 'Promotion did not navigate to the created online room.');
 }
 
 async function expectWorkspaceOnboarding(browser: BrowserHarness, baseUrl: string, serverUrl: string): Promise<void> {
@@ -8771,21 +8747,40 @@ async function validateWorkspaceUx(): Promise<void> {
   const results: string[] = [];
   const mobilePinchResiduals: string[] = [];
   const slice = process.env.ARIELCHARTS_E2E_SLICE;
-  if (slice !== undefined && slice !== 'history' && slice !== 'cynefin-history' && slice !== 'wheel' && slice !== 'toolbar' && slice !== 'landscape' && slice !== 'mobile-390' && slice !== 'mobile-320' && slice !== 'semantic') {
-    throw new Error(`Unsupported ARIELCHARTS_E2E_SLICE=${JSON.stringify(slice)}. Expected "history", "cynefin-history", "wheel", "toolbar", "landscape", "mobile-390", "mobile-320", or no slice.`);
+  if (slice !== undefined && slice !== 'history' && slice !== 'cynefin-history' && slice !== 'wheel' && slice !== 'toolbar' && slice !== 'landscape' && slice !== 'mobile-390' && slice !== 'mobile-320' && slice !== 'semantic' && slice !== 'agent') {
+    throw new Error(`Unsupported ARIELCHARTS_E2E_SLICE=${JSON.stringify(slice)}. Expected "history", "cynefin-history", "wheel", "toolbar", "landscape", "mobile-390", "mobile-320", "semantic", "agent", or no slice.`);
   }
   await withOwnedServices(async ({ baseUrl, mcpUrl, serverUrl }) => {
     const browser = await launchBrowserHarness();
     try {
-      await runHitTargetRegression(browser.browser);
       await expectLocalFirstWorkspaceEntry(browser, baseUrl, serverUrl);
       record(results, 'root shows state-driven local loading, makes no server request or WebSocket, persists an IndexedDB edit across reload with a saved-on-device status, and starts one protected online promotion containing that edit only after explicit share');
-      await expectWorkspaceOnboarding(browser, baseUrl, serverUrl);
-      record(results, 'nonmodal blank-canvas onboarding defers Escape to flyouts, persists only per browser/session/diagram dismissal, starts Mermaid/overlay tools through real handlers, focuses editors/canvas, and preserves compact canvas controls');
+      await runHitTargetRegression(browser.browser);
+      if (slice !== 'agent') {
+        await expectWorkspaceOnboarding(browser, baseUrl, serverUrl);
+        record(results, 'nonmodal blank-canvas onboarding defers Escape to flyouts, persists only per browser/session/diagram dismissal, starts Mermaid/overlay tools through real handlers, focuses editors/canvas, and preserves compact canvas controls');
+      }
+      const checkAgentSetup = async () => {
+        await expectAgentPromotion(browser, baseUrl, serverUrl);
+        await expectAgentRetry(browser, baseUrl, serverUrl);
+        record(results, 'local agent consent, editable stale promotion, protected one-shot setup and responsive private prompt recovery');
+      };
       const room = await createRoom(serverUrl, baseUrl);
       const roomAccess = await exchangeRoomAccess(serverUrl, baseUrl, room);
       const sessionId = room.sessionId;
       const mcp = new ModernMcpClient(mcpUrl, baseUrl, room);
+      if (slice === 'agent') {
+        const { page } = await browser.newPage(DESKTOP_VIEWPORT);
+        await visitWorkspace(page, baseUrl, sessionId, room.roomKey);
+        await expectAgentConnectionModal(page, mcpUrl, sessionId, roomAccess.cookie, 'in-memory');
+        await page.reload();
+        await page.getByTestId('canvas-first-workspace').waitFor({ state: 'visible', timeout: 15_000 });
+        await expectAgentConnectionModal(page, mcpUrl, sessionId, roomAccess.cookie, 'cookie-only');
+        await expectWorkspaceSettings(page, mcpUrl, sessionId, roomAccess.cookie);
+        record(results, 'agent membership, clipboard, focus return and settings ownership');
+        await checkAgentSetup();
+        return;
+      }
       if (slice === 'semantic') {
         const { page: semanticPage } = await browser.newPage(DESKTOP_VIEWPORT);
         await visitWorkspace(semanticPage, baseUrl, sessionId, room.roomKey);
@@ -8916,17 +8911,17 @@ async function validateWorkspaceUx(): Promise<void> {
 
       const { page } = await browser.newPage(DESKTOP_VIEWPORT);
       await visitWorkspace(page, baseUrl, sessionId, room.roomKey);
-        await expectAgentConnectionModal(page, mcpUrl, sessionId, roomAccess.cookie, 'in-memory');
-        record(results, 'fragment-derived room key exposes a copyable MCP bearer prompt');
-        await expectThemeContract(page);
-        record(results, 'system, light, and dark media resolution plus persistence');
-        await expectMermaidSyntaxHighlighting(page, mcp, sessionId);
-        record(results, 'Mermaid source tokens render in light, dark, and forced colors while incremental edits preserve selection and Yjs source');
-        // The theme contract already reloads after the fragment exchange, so the
-        // following check exercises cookie-only access without another navigation.
-        await expectAgentConnectionModal(page, mcpUrl, sessionId, roomAccess.cookie, 'cookie-only');
-        record(results, 'cookie-only reload hides raw key material and offers reset guidance');
-        await selectThemePreference(page, 'light');
+      await expectAgentConnectionModal(page, mcpUrl, sessionId, roomAccess.cookie, 'in-memory');
+      record(results, 'fragment-derived room key supports private MCP prompt copy without displaying the credential');
+      await expectThemeContract(page);
+      record(results, 'system, light, and dark media resolution plus persistence');
+      await expectMermaidSyntaxHighlighting(page, mcp, sessionId);
+      record(results, 'Mermaid source tokens render in light, dark, and forced colors while incremental edits preserve selection and Yjs source');
+      // The theme contract already reloads after the fragment exchange, so the
+      // following check exercises cookie-only access without another navigation.
+      await expectAgentConnectionModal(page, mcpUrl, sessionId, roomAccess.cookie, 'cookie-only');
+      record(results, 'cookie-only reload hides raw key material and offers private-link and Settings recovery');
+      await selectThemePreference(page, 'light');
       await expectWorkspaceSettings(page, mcpUrl, sessionId, roomAccess.cookie);
       record(results, 'settings, agent connection, focus boundaries, canvas handoff, overlay coexistence, and stable chrome');
       const blankDiagramName = await expectTemplateMenu(page);
@@ -9097,6 +9092,10 @@ async function validateWorkspaceUx(): Promise<void> {
       } finally {
         await responsivePeerContext.close();
       }
+
+      // Each promotion creates a real room. Keep this burst separate from the
+      // initial fixtures so both paths respect the server's creation quota.
+      await checkAgentSetup();
     } finally {
       await browser.close();
     }

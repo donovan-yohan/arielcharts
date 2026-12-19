@@ -6,16 +6,14 @@ import {
   commitLayoutActivityCheckpoint,
   applyLocalCanvasToolChange,
   getActiveDiagramName,
-  getAgentCountLabel,
-  getAgentWorkflowPrompt,
   getLatestDiagramCheckpointId,
   getParticipantsFromCollaborationSources,
-  getModalWrappedFocusIndex,
   getTemplateDiagramCreation,
   getTemplateDiagramName,
   reconcileSelectionForAcceptedRender,
   shouldApplyHistoryPreviewResponse,
 } from '../components/session-workspace';
+import { getAgentCountLabel, getAgentWorkflowPrompt, getModalWrappedFocusIndex } from '../components/workspace-agent-dialog';
 
 describe('session helpers', () => {
   it('treats unified overlay tool activation as local interaction before changing tools', () => {

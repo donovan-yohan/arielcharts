@@ -4,7 +4,6 @@ import { WorkspaceButton } from './workspace-controls';
 
 import { Settings } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import type { ConnectionState } from '../lib/connection-state';
 import { FOCUSABLE_SELECTOR } from '../lib/focusable';
 import type { ResolvedTheme, ThemePreference } from '../lib/theme';
 import { useTheme } from './theme-provider';
@@ -20,37 +19,17 @@ const THEME_OPTIONS: ReadonlyArray<{
 ];
 
 export interface WorkspaceSettingsProps {
-  agentCount: number;
-  connectionState: ConnectionState;
+  isOpen: boolean;
   displayName: string;
-  onConnectAgent: (returnFocusTarget: HTMLButtonElement) => void;
   onDisplayNameSave: (displayName: string) => void;
-  onOpenChange?: (open: boolean) => void;
+  onOpenChange: (open: boolean) => void;
   onResetRoomKey: () => Promise<void>;
-  publishing?: boolean;
   roomKey: string | null;
   workspaceMode?: 'local' | 'online';
 }
 
 export function getSettingsDisplayName(displayName: string): string {
   return displayName.trim() || 'Human';
-}
-
-export function getConnectionStatusLabel(connectionState: ConnectionState, agentCount: number): string {
-  if (agentCount > 0) {
-    return agentCount === 1 ? '1 MCP agent in this workspace' : `${agentCount} MCP agents in this workspace`;
-  }
-
-  switch (connectionState) {
-    case 'connected':
-      return 'Ready for agents';
-    case 'connecting':
-      return 'Connecting session';
-    case 'reconnecting':
-      return 'Reconnecting session';
-    case 'disconnected':
-      return 'Session offline';
-  }
 }
 
 export function shouldCloseWorkspaceSettings(key: string): boolean {
@@ -63,10 +42,6 @@ export function shouldInterceptWorkspaceSettingsEscape(key: string, isOpen: bool
 
 export function getResolvedAppearanceLabel(theme: ResolvedTheme): 'Whiteboard' | 'Chalkboard' {
   return theme === 'light' ? 'Whiteboard' : 'Chalkboard';
-}
-
-export function getConnectionActionLabel(agentCount: number): 'Connect my agent' | 'Connection details' {
-  return agentCount > 0 ? 'Connection details' : 'Connect my agent';
 }
 
 export function shouldCloseOnSettingsTab(
@@ -104,14 +79,11 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
 }
 
 export function WorkspaceSettings({
-  agentCount,
-  connectionState,
+  isOpen,
   displayName,
-  onConnectAgent,
   onDisplayNameSave,
   onOpenChange,
   onResetRoomKey,
-  publishing = false,
   roomKey,
   workspaceMode = 'online',
 }: WorkspaceSettingsProps) {
@@ -119,24 +91,21 @@ export function WorkspaceSettings({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const displayNameInputRef = useRef<HTMLInputElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const [isOpen, setIsOpen] = useState(false);
   const [draftName, setDraftName] = useState(displayName);
   const [confirmKeyReset, setConfirmKeyReset] = useState(false);
   const [keyResetPending, setKeyResetPending] = useState(false);
   const [keyResetMessage, setKeyResetMessage] = useState<string | null>(null);
   const [keyCopyState, setKeyCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
 
-  useEffect(() => { onOpenChange?.(isOpen); }, [isOpen, onOpenChange]);
-
   const close = useCallback((returnFocus = true) => {
-    setIsOpen(false);
+    onOpenChange(false);
     setConfirmKeyReset(false);
     setKeyResetMessage(null);
     setKeyCopyState('idle');
     if (returnFocus) {
       window.requestAnimationFrame(() => { triggerRef.current?.focus({ preventScroll: true }); });
     }
-  }, []);
+  }, [onOpenChange]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -194,15 +163,6 @@ export function WorkspaceSettings({
     close();
   };
 
-  const handleConnectAgent = () => {
-    const returnFocusTarget = triggerRef.current;
-    if (!returnFocusTarget) {
-      return;
-    }
-    close(false);
-    onConnectAgent(returnFocusTarget);
-  };
-
   const handleCopyRoomKey = async () => {
     if (!roomKey) {
       return;
@@ -245,7 +205,7 @@ export function WorkspaceSettings({
         data-theme-preference={preference}
         data-touch-label="Settings"
         data-testid="workspace-settings-trigger"
-        onClick={() => { setIsOpen((open) => !open); }}
+        onClick={() => { if (isOpen) close(); else onOpenChange(true); }}
         ref={triggerRef}
         title="Settings"
         type="button"
@@ -284,34 +244,23 @@ export function WorkspaceSettings({
             </div>
           </form>
 
-          <section aria-labelledby="workspace-agent-connection-heading" className="workspace-settings-section">
-            <h3 id="workspace-agent-connection-heading">Agent connection</h3>
-            <p className="workspace-settings-status" data-connection-state={workspaceMode === 'local' ? 'local' : connectionState} data-testid="workspace-agent-status">
-              {workspaceMode === 'local' ? 'Available after you go online' : getConnectionStatusLabel(connectionState, agentCount)}
-            </p>
-            <WorkspaceButton className="workspace-settings-connect" disabled={publishing} onClick={handleConnectAgent} type="button">
-              {workspaceMode === 'local' ? publishing ? 'Going online…' : 'Go online to connect agent' : getConnectionActionLabel(agentCount)}
-            </WorkspaceButton>
-          </section>
-
           {workspaceMode === 'local' ? (
             <section aria-labelledby="workspace-local-storage-heading" className="workspace-settings-section">
               <h3 id="workspace-local-storage-heading">Workspace storage</h3>
-              <p className="workspace-settings-status">This workspace uses this device’s storage. Go online to share, use revision history, or connect an MCP agent.</p>
+              <p className="workspace-settings-status">This workspace uses this device’s storage. Go online to share or use revision history.</p>
             </section>
           ) : (
           <section aria-labelledby="workspace-room-access-heading" className="workspace-settings-section">
             <h3 id="workspace-room-access-heading">Room access</h3>
             {roomKey ? (
               <div className="workspace-room-key">
-                <span>Pasteable room key</span>
-                <code>{roomKey}</code>
+                <span>Keep your room key private. Anyone with it can edit this workspace.</span>
                 <WorkspaceButton onClick={() => { void handleCopyRoomKey(); }} type="button">
                   {keyCopyState === 'copied' ? 'Copied' : keyCopyState === 'error' ? 'Copy failed' : 'Copy key'}
                 </WorkspaceButton>
               </div>
             ) : (
-              <p className="workspace-settings-status">The shareable key is not available after a cookie-only reload. Reset it to share this room again.</p>
+              <p className="workspace-settings-status">Reopen the original private link to share this room again, or reset the room key.</p>
             )}
             {confirmKeyReset ? (
               <div className="workspace-key-reset-confirm" role="alert">

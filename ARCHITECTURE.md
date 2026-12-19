@@ -7,13 +7,13 @@ commands, use [README.md](README.md); for work rules, use [AGENTS.md](AGENTS.md)
 
 ## System at a glance
 
-ArielCharts is a pnpm monorepo for local-first Mermaid workspaces. The root route restores one browser-owned Yjs document from IndexedDB and makes no room or server connection. Mermaid source is canonical; rendered SVG, structural editing affordances, and most workspace interaction state are derived from it. Explicit sharing or agent connection atomically promotes the complete local workspace into one protected online room, where browser peers and MCP clients collaborate through the server-owned Yjs document.
+ArielCharts is a pnpm monorepo for local-first Mermaid workspaces. The root route restores one browser-owned Yjs document from IndexedDB and makes no room or server connection. Mermaid source is canonical; rendered SVG, structural editing affordances, and most workspace interaction state are derived from it. Explicit sharing or confirmed room creation for an agent atomically promotes the complete local workspace into one protected online room, where browser peers and MCP clients collaborate through the server-owned Yjs document.
 
 ```mermaid
 flowchart LR
   Browser["Browser"] --> Web["Next.js web app\napps/web"]
   Web --> Local["Local Yjs document\nIndexedDB"]
-  Browser -->|"explicit share or agent connection\nPOST /api/rooms { bundle }"| Server
+  Browser -->|"share or confirmed agent setup\nPOST /api/rooms { bundle }"| Server
   Browser -->|"online room cookie: HTTP history/access"| Server
   Browser -->|"online room cookie: Yjs WebSocket"| Server
   Agent["MCP client"] -->|"Bearer sessionId.roomKey\nPOST /mcp"| Server
@@ -55,7 +55,7 @@ flowchart LR
 
 The root route is local-first: it opens a Yjs document persisted in this browser's IndexedDB and uses local-only awareness. It never requests `/api/rooms`, opens `/ws`, creates a cookie, or exposes MCP/history/presence. The UI reports “Saved on this device” while this mode is active.
 
-Every *online* room is protected. Choosing **Go online & share**, or asking to connect an agent, serializes the bounded portable workspace bundle and sends it to `POST /api/rooms`. The server admits the bundle in a detached candidate, then atomically persists the initial document and salted room-key verifier, sets the creator's HttpOnly cookie, and returns credentials. A failure leaves the local workspace intact. If the local document changes during the request, it remains the authoritative editable draft and the unconnected room is not adopted. On an unchanged success the browser records only the session id before navigation; the IndexedDB document is retained as an archived recovery copy, never cleared or reopened as a fork. The returned fragment is the shareable capability for another browser, where the normal fragment-to-cookie exchange occurs. An MCP client supplies the separate bearer form on every request. Key rotation advances the access version and terminates live room sockets.
+Every *online* room is protected. Choosing **Go online and share** or confirming **Create private room** in **Work with an agent** serializes the bounded portable workspace bundle and sends it to `POST /api/rooms`. The server admits the bundle in a detached candidate, then atomically persists the initial document and salted room-key verifier, sets the creator's HttpOnly cookie, and returns credentials. A failure leaves the local workspace intact. If the local document changes during the request, it remains the authoritative editable draft and the unconnected room is not adopted. On an unchanged success the browser records only the session id before navigation; the IndexedDB document is retained as an archived recovery copy, never cleared or reopened as a fork. The returned fragment is the shareable capability for another browser, where the normal fragment-to-cookie exchange occurs. Only successful agent promotion appends `&setup=agent` to the `#roomKey` fragment. RoomGate clears the fragment before mounting the workspace and opens setup once only after successful key exchange. Ordinary Share links and cookie-only access carry no setup intent. **Copy prompt** builds the bearer in memory on click. An MCP client supplies the separate bearer form on every request. Key rotation advances the access version and terminates live room sockets.
 
 ```mermaid
 sequenceDiagram

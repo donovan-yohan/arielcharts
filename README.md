@@ -1,11 +1,11 @@
 # ArielCharts
 
-ArielCharts is a local-first Mermaid workspace for people and agents. A root workspace stays on the current device until the user explicitly shares it or connects an agent; then browser users and MCP clients work on the same named online diagrams in real time. Mermaid source remains canonical throughout.
+ArielCharts is a local-first Mermaid workspace for people and agents. A root workspace stays on the current device until the user explicitly shares it or creates a private room for an agent; then browser users and MCP clients work on the same named online diagrams in real time. Mermaid source remains canonical throughout.
 
 ## What it does
 
 - Opens quickly from a browser-local Yjs workspace persisted in IndexedDB, with a visible “Saved on this device” status and no initial server connection.
-- On explicit **Go online & share** or agent connection, atomically creates a private, capability-protected room from the bounded local workspace snapshot. Share links exchange a fragment-only room key for an HttpOnly browser cookie.
+- On **Go online and share** or **Create private room**, atomically creates a private, capability-protected room from the bounded local workspace snapshot. Share links exchange a fragment-only room key for an HttpOnly browser cookie.
 - Keeps named diagram tabs, Mermaid source, accepted node positions, activity,
   and agent membership convergent through Yjs after promotion.
 - Provides a canvas-first workspace with CodeMirror source editing, flowchart
@@ -157,9 +157,20 @@ coverage. Inspect `/tmp/arielcharts-sequence.png` and
 
 ## Local work, private rooms, and MCP workflow
 
-The root route restores the local workspace from IndexedDB and does not create a room, open a WebSocket, or start MCP. It is safe to edit there without the server running. The UI reports “Saved on this device.” Sharing, presence, server revision history, and agent connection begin only when the user selects **Go online & share** (or the equivalent agent-connection action).
+The root route restores the local workspace from IndexedDB and does not create a room, open a WebSocket, or start MCP. It is safe to edit there without the server running. The UI reports “Saved on this device.” To put the workspace online, choose **Go online and share** or confirm **Create private room** under **Work with an agent**.
 
-That action sends a bounded workspace snapshot to `POST /api/rooms`. The server admits the snapshot before atomically persisting the protected room and its access verifier; if it fails, the local workspace remains intact. A successful response sets the creator's HttpOnly cookie and returns a session ID plus room key. Share the browser link as `/s/<sessionId>#roomKey=<roomKey>`: another browser exchanges that fragment for its own HttpOnly cookie and removes it before mounting the online workspace. The key is a capability; do not put it in query parameters, browser storage, logs, or source control.
+Either action sends a bounded workspace snapshot to `POST /api/rooms`. The server admits the snapshot before atomically persisting the protected room and its access verifier; if it fails, the local workspace remains intact. A successful response sets the creator's HttpOnly cookie and returns a session ID plus room key. Share the browser link as `/s/<sessionId>#roomKey=<roomKey>`: another browser exchanges that fragment for its own HttpOnly cookie and removes it before mounting the online workspace. The key is a capability; do not put it in query parameters, browser storage, logs, or source control.
+
+Choose **Work with an agent** beside Share (**Agent** on narrow screens).
+Opening or canceling setup keeps a local workspace on this device.
+**Create private room** puts every diagram, note, and drawing online. After the room
+opens, choose **Copy prompt** and paste it into your own MCP-compatible agent.
+Keep the prompt private. Anyone with it can edit the workspace. Copying it does
+not connect an agent.
+
+If you reopened the room without its key, reopen the original private link.
+Alternatively, confirm a room key reset in **Settings**. This revokes access
+for other browsers and agents.
 
 MCP uses `Authorization: Bearer <sessionId>.<roomKey>` for one room only. It
 has no room-directory capability. Use the tool workflow below whenever an

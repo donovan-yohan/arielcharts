@@ -1,17 +1,18 @@
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as roomAccess from '../lib/room-access-api';
 import { getLocalWorkspaceLoadingCopy } from '../lib/local-workspace';
 import { WorkspaceOnboarding } from './workspace-onboarding';
-import { getConnectionStatusLabel } from './workspace-settings';
+import { WorkspaceAgentDialog } from './workspace-agent-dialog';
 import { WorkspaceFooter } from './workspace-footer';
 
 describe('journey status truth', () => {
-  it('keeps online share and prompt action states in sentence case', () => {
+  it('keeps online share action states in sentence case', () => {
     const source = readFileSync(new URL('./session-workspace.tsx', import.meta.url), 'utf8');
     const labels = source.slice(source.indexOf('const shareButtonLabel ='), source.indexOf('const saveDisplayName ='));
-    for (const label of ['Reset key to share', 'Copied', 'Copy failed', 'Share', 'Copy']) {
+    for (const label of ['Reset key to share', 'Copied', 'Copy failed', 'Share']) {
       expect(labels).toContain(`'${label}'`);
     }
   });
@@ -23,8 +24,22 @@ describe('journey status truth', () => {
     expect(html).not.toContain('private');
     expect(html).toContain('Start a diagram');
   });
-  it('does not infer agent work or connection from membership', () => {
-    expect(getConnectionStatusLabel('disconnected', 2)).toBe('2 MCP agents in this workspace');
+  it.each([
+    ['connected', 0, 'Connected'], ['connected', 1, 'Connected'], ['connected', 2, 'Connected'],
+    ['connecting', 0, 'Connecting…'], ['reconnecting', 0, 'Reconnecting…'],
+    ['disconnected', 0, 'Offline'], ['disconnected', 2, 'Offline'],
+  ] as const)('keeps transport %s separate from %i members without building credentials', (connectionState, agentCount, label) => {
+    const bearer = vi.spyOn(roomAccess, 'getMcpRoomBearer');
+    try {
+      const html = renderToStaticMarkup(<WorkspaceAgentDialog triggerRef={{ current: null }} onClose={() => {}} setup={{
+        mode: 'online', sessionId: 'abc123de', roomKey: 'not-for-display', agentCount, connectionState, onSettings: () => {},
+      }} />);
+      expect(bearer.mock.calls.length).toBe(0);
+      expect(html).toContain(`${agentCount} MCP ${agentCount === 1 ? 'agent' : 'agents'} in this workspace`);
+      expect(html).toContain(label);
+      expect(html).toContain('Copy prompt');
+      expect(html).not.toMatch(/working|not-for-display|Bearer|First call getSession/i);
+    } finally { bearer.mockRestore(); }
   });
   it('shows the device statement once', () => {
     const html = renderToStaticMarkup(<WorkspaceFooter activityCount={0} activityOpen={false} connectionState="connected" getParticipantName={({ name }) => name} isLocalWorkspace onActivityToggle={() => {}} participants={[]} saveStatusLabel="Saved on this device" />);

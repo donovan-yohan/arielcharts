@@ -494,9 +494,19 @@ code {
 
 .presenter-controls,
 .presenter-desktop-controls { align-items: center; display: flex; gap: 6px; }
-.presenter-controls button { min-height: 36px; }
+.presenter-controls button { min-height: 44px; }
 .presenter-following { align-items: center; display: inline-flex; gap: 6px; }
+.presenter-following > span,
+.presenter-desktop-controls .presenter-follow {
+  display: block;
+  max-width: 20ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .presenter-mobile-menu { display: none; position: relative; }
+.presenter-desktop-controls:has(> :nth-child(3)) { display: none; }
+.presenter-desktop-controls:has(> :nth-child(3)) + .presenter-mobile-menu { display: block; }
 .presenter-mobile-menu summary {
   align-items: center;
   cursor: pointer;
@@ -511,6 +521,10 @@ code {
   display: grid;
   gap: 6px;
   min-width: min(260px, calc(100vw - 24px));
+  max-height: calc(100dvh - 68px);
+  max-width: min(360px, calc(100vw - 24px));
+  overflow: auto;
+  overflow-wrap: anywhere;
   padding: 8px;
   position: absolute;
   right: 0;
@@ -534,7 +548,7 @@ code {
   z-index: 80;
 }
 
-@media (max-width: 720px), (max-height: 500px) {
+@media (max-width: 960px), (max-height: 500px) {
   .presenter-desktop-controls { display: none; }
   .presenter-mobile-menu { display: block; }
 }
@@ -610,7 +624,6 @@ code {
 
 .workspace-settings-close,
 .workspace-settings-actions button,
-.workspace-settings-connect,
 .workspace-settings-reset-key,
 .workspace-room-key button {
   min-height: 30px;
@@ -667,8 +680,7 @@ code {
   gap: 8px;
 }
 
-.workspace-settings-actions button[type='submit'],
-.workspace-settings-connect {
+.workspace-settings-actions button[type='submit'] {
   border-color: var(--ink-strong);
   background: var(--ink-strong);
   color: var(--surface-raised);
@@ -676,29 +688,11 @@ code {
 
 .workspace-room-key {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 7px;
-  align-items: center;
-}
-
-.workspace-room-key span {
-  grid-column: 1 / -1;
+  gap: 8px;
+  justify-items: start;
   color: var(--ink-muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.workspace-room-key code {
-  min-width: 0;
-  overflow: hidden;
-  padding: 7px 8px;
-  border: 1px solid var(--control-border);
-  border-radius: 5px;
-  background: var(--surface-inset);
-  color: var(--ink);
-  font: 11px var(--font-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .workspace-room-key button,
@@ -737,8 +731,7 @@ code {
   color: var(--status-danger-text);
 }
 
-.workspace-settings-actions button[type='submit']:hover,
-.workspace-settings-connect:hover {
+.workspace-settings-actions button[type='submit']:hover {
   border-color: var(--interactive-hover);
   background: var(--interactive-hover);
   color: var(--on-accent);
@@ -2930,19 +2923,8 @@ code {
 }
 
 @media (max-width: 960px) {
-  .workspace-topbar {
-    height: auto;
-    min-height: 48px;
-    align-items: flex-start;
-    flex-direction: column;
-    padding: 10px 12px;
-  }
-
-  .workspace-topbar-left,
-  .workspace-topbar-right {
-    width: 100%;
-    justify-content: space-between;
-  }
+  .workspace-topbar { padding: 6px 12px; gap: 8px; }
+  .workspace-topbar-right { gap: 8px; }
 
   .workspace-session-chip {
     max-width: 100%;
@@ -3154,7 +3136,6 @@ code {
 
   .workspace-settings-close,
   .workspace-settings-actions button,
-  .workspace-settings-connect,
   .workspace-settings-reset-key,
   .workspace-room-key button {
     min-height: 44px;
@@ -3435,7 +3416,7 @@ code {
   top: var(--overlay-toolbar-safe-top);
 }
 
-/* Connect agent modal */
+/* Workspace dialogs */
 
 .modal-backdrop {
   position: fixed;
@@ -3459,13 +3440,14 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
+  padding: 8px 16px;
   border-bottom: 1px solid var(--control-border);
 }
 
 .modal-title {
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
+  margin: 0;
   color: var(--ink-strong);
 }
 
@@ -3489,7 +3471,7 @@ code {
 
 .modal-connection-details {
   min-width: 0;
-  margin: 0 0 14px;
+  margin: 4px 0 0;
   overflow: hidden;
   border: 1px solid var(--control-border);
   border-radius: 7px;
@@ -3528,40 +3510,22 @@ code {
   text-align: right;
 }
 
-.modal-prompt-block {
-  position: relative;
-  background: var(--surface-inset);
-  border: 1px solid var(--control-border);
-  border-radius: 8px;
-  padding: 16px;
-}
-
-.modal-prompt-text {
-  margin: 0;
-  white-space: pre-wrap;
-  word-wrap: break-word;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.6;
+.workspace-agent-dialog {
+  padding: 0;
   color: var(--ink);
+  margin: auto;
 }
-
-.modal-prompt-copy {
-  position: absolute;
-  top: 8px;
-  right: 8px;
+.workspace-agent-dialog::backdrop { background: var(--scrim); backdrop-filter: blur(4px); }
+.workspace-agent-dialog .modal-body {
+  display: grid;
+  gap: 12px;
+  font: 13px/1.45 var(--font-sans);
 }
-
-.modal-key-unavailable {
-  margin: 0;
-  padding: 14px;
-  border: 1px solid var(--control-border);
-  border-radius: 8px;
-  background: var(--surface-inset);
-  color: var(--ink-muted);
-  font-size: 13px;
-  line-height: 1.55;
-}
+.workspace-agent-dialog .modal-body > p { margin: 0; }
+.workspace-agent-dialog button { min-height: 44px; }
+.workspace-agent-dialog .modal-body > [role='status']:empty { display: none; }
+.workspace-agent-dialog .workspace-record-actions { justify-content: flex-end; margin: 4px 0 0; }
+.workspace-agent-dialog .agent-access-warning { color: var(--ink-strong); font-weight: 600; }
 
 @media (max-width: 420px), (max-height: 500px) {
   .canvas-treemap-venn-editor form {
@@ -3859,8 +3823,50 @@ body:has(.overlay-toolbar-inspector) :is(.workspace-onboarding, .canvas-empty-ch
 .workspace-confirmation-body { overflow-wrap: anywhere; font-size: 13px; line-height: 1.4; }
 .modal-dialog { max-height: calc(100dvh - 32px); overflow: auto; overscroll-behavior: contain; }
 .modal-close { align-items: center; display: inline-flex; justify-content: center; min-width: 44px; min-height: 44px; }
-.modal-prompt-block { display: flex; flex-direction: column; gap: 12px; }
-.modal-prompt-copy { align-self: flex-end; position: static; }
+
+.workspace-agent-primary.workspace-control-button {
+  background: var(--ink-strong);
+  border-color: var(--ink-strong);
+  color: var(--surface-raised);
+  min-height: 44px;
+  white-space: nowrap;
+}
+.workspace-agent-primary:hover:not(:disabled) {
+  background: var(--interactive-hover);
+  border-color: var(--interactive-hover);
+  color: var(--on-accent);
+}
+.workspace-agent-short, .workspace-logo-short { display: none; }
+.workspace-topbar .workspace-settings-trigger,
+.workspace-topbar .workspace-share-button,
+.workspace-topbar .workspace-export-menu > button { min-width: 44px; min-height: 44px; }
+.workspace-topbar .workspace-settings-trigger { padding: 0; }
+.workspace-topbar .workspace-share-button { white-space: nowrap; }
+.workspace-topbar:has(.workspace-touch-label:focus-visible) .workspace-touch-label:not(:focus-visible)::after { opacity: 0; }
+
+@media (max-width: 960px), (max-height: 500px) {
+  .presenter-mobile-menu-items,
+  .workspace-export-popover {
+    position: fixed;
+    right: 12px;
+    top: calc(56px + env(safe-area-inset-top));
+    max-height: calc(100dvh - 68px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow: auto;
+  }
+}
+@media (max-width: 720px), (max-height: 480px) and (pointer: coarse) {
+  .workspace-topbar .workspace-share-button { padding: 0; gap: 0; }
+  .workspace-agent-dialog .modal-body { padding: 16px; }
+}
+@media (max-width: 480px) {
+  .workspace-agent-full { display: none; }
+  .workspace-agent-short { display: inline; }
+  .workspace-topbar .workspace-agent-trigger { padding: 8px 12px; }
+}
+@media (max-width: 375px) {
+  .workspace-logo-full { display: none; }
+  .workspace-logo-short { display: inline; }
+}
 .workspace-rename-field { display: grid; gap: 4px; }
 .workspace-rename-field [role='alert'] { color: var(--status-danger-text); font: 12px/1.35 var(--font-sans); max-width: 240px; white-space: normal; }
 .workspace-feedback-stack {

@@ -23,10 +23,10 @@ export function PresenterControls({ peers, presenting, followedPeer, incomingSpo
         <WorkspaceButton type="button" onClick={onStop}>Stop presenting</WorkspaceButton>
       </> : <WorkspaceButton disabled={disabled} type="button" onClick={onStart}>Present</WorkspaceButton>}
       {followedPeer ? <span className="presenter-following" role="status">
-        Following {followedPeer.participant.name}
+        <span>Following {followedPeer.participant.name}</span>
         <WorkspaceButton type="button" onClick={onStopFollowing}>Leave</WorkspaceButton>
       </span> : null}
-      {!followedPeer && peers.map((peer) => <WorkspaceButton data-testid={`follow-presenter-${peer.clientId}`} key={peer.clientId}
+      {!followedPeer && peers.map((peer) => <WorkspaceButton className="presenter-follow" data-testid={`follow-presenter-${peer.clientId}`} key={peer.clientId}
         disabled={disabled} type="button" onClick={() => onFollow(peer.clientId)}>Follow {peer.participant.name}</WorkspaceButton>)}
     </div>
     <details className="presenter-mobile-menu">

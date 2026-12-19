@@ -5,7 +5,7 @@ import { APP_NAME, CHOOSER_STARTER_TEMPLATES, getStarterTemplate } from '@arielc
 import { basicSetup } from 'codemirror';
 import mermaid from 'mermaid';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { useRouter } from 'next/navigation';
+import { useWorkspacePromotion } from '../lib/use-workspace-promotion';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { Check, KeyRound, Share2 } from 'lucide-react';
@@ -141,20 +141,19 @@ import { collaborationOrigins, createSourceEditorUndoManager } from '../lib/coll
 import { CanvasHistoryCoordinator } from '../lib/canvas-history';
 import { DragLayoutCommitter, getDragLayoutTeardownOptions } from '../lib/drag-layout';
 import { getAcceptedGenericSourceLayoutPolicy, getSourceLayoutPolicy, pruneNodePositions, type SourceLayoutPolicy } from '../lib/source-layout-lifecycle';
-import { getServerHttpUrl } from '../lib/session';
 import { createSessionProvider } from '../lib/session-provider';
 import { listDiagramHistory, readCurrentDiagram, readDiagramRevision, restoreDiagramRevision } from '../lib/history-api';
 import { getMermaidRenderId } from '../lib/mermaid-render-id';
 import { mermaidSourceLanguage } from '../lib/mermaid-language';
 import { formatMermaidForGitHub } from '../lib/github-mermaid';
 import { getNextPreviewCameraLock } from '../lib/renderer-camera-policy';
-import type { ConnectionState } from '../lib/connection-state';
-import { FOCUSABLE_SELECTOR } from '../lib/focusable';
+import { getCompactConnectionLabel, type ConnectionState } from '../lib/connection-state';
+import { WorkspaceAgentDialog } from './workspace-agent-dialog';
 import { getMermaidThemeVariables } from '../lib/theme';
 import { getActivityFlyoutViewOnOpen, getNextWorkspaceFlyout, type ActivityFlyoutView, type WorkspaceFlyout } from '../lib/workspace-flyout-state';
 import { SOURCE_FLYOUT_DEFAULT_WIDTH } from '../lib/source-flyout-resize';
-import { createRoom, getMcpRoomBearer, getRoomSharePath, getRoomShareUrl, rotateRoomKey } from '../lib/room-access-api';
-import { completeLocalWorkspacePromotion, publishLocalWorkspace, createLocalWorkspacePersistence, getLocalWorkspaceLoadingCopy, LocalAwareness, type LocalWorkspacePersistence, type LocalWorkspacePhase } from '../lib/local-workspace';
+import { getRoomShareUrl, rotateRoomKey } from '../lib/room-access-api';
+import { createLocalWorkspacePersistence, getLocalWorkspaceLoadingCopy, LocalAwareness, type LocalWorkspacePersistence, type LocalWorkspacePhase } from '../lib/local-workspace';
 import { useOverlayScene } from '../lib/use-overlay-scene';
 import { getOverlayScene } from '../lib/overlay-scene';
 import { getZenUmlRuntimePresentation, getZenUmlRuntimeSnapshot, prepareMermaidRuntimeForSource, subscribeZenUmlRuntime } from '../lib/zenuml-runtime';
@@ -184,13 +183,6 @@ const TAB_STORAGE_KEY = 'arielcharts.tab.v1';
 const ACTIVE_DIAGRAM_STORAGE_PREFIX = 'arielcharts.active-diagram.v1:';
 const PARTICIPANT_COLORS = ['#38bdf8', '#a78bfa', '#f472b6', '#34d399', '#f59e0b', '#fb7185'];
 
-const connectionLabels: Record<ConnectionState, string> = {
-  connected: 'Connected',
-  connecting: 'Connecting',
-  disconnected: 'Disconnected',
-  reconnecting: 'Reconnecting',
-};
-
 type CollaborationState = {
   activityArray: Y.Array<ActivityEvent>;
   awareness: AwarenessLike;
@@ -201,7 +193,6 @@ type CollaborationState = {
 };
 
 export type WorkspaceMode = 'local' | 'online';
-type PromotionState = 'idle' | 'publishing' | 'error';
 
 type DiagramTab = WorkspaceDiagramTab;
 
@@ -329,15 +320,6 @@ function formatTimestamp(timestamp: number): string {
   }).format(timestamp);
 }
 
-export const AGENT_WORKFLOW_REQUIREMENTS = [
-  'First call getSession to see the named diagrams, stable IDs, and current session revision.',
-  'Create a new tab only with getSession\'s latest revision as expectedRevision.',
-  'Immediately before writeDiagram, renameDiagram, or deleteDiagram on an existing tab, call readDiagram and use its latest revision as expectedRevision.',
-  'Use listDiagramHistory and readDiagramRevision to inspect prior iterations without changing the diagram.',
-  'Immediately before restoreDiagramRevision, call readDiagram again and use that fresh revision.',
-  'On a stale-revision error, read the latest diagram, merge deliberately, and retry only with the fresh expectedRevision; never blindly retry or overwrite.',
-] as const;
-
 export function reconcileSelectionForAcceptedRender(
   current: string[],
   context: 'detached-preview' | 'live',
@@ -360,11 +342,6 @@ export function shouldApplyHistoryPreviewResponse(
   return requestSequence === latestRequestSequence
     && requestedDiagramId === activeDiagramId
     && responseDiagramId === requestedDiagramId;
-}
-
-export function getAgentWorkflowPrompt(sessionId: string, mcpUrl: string, roomKey: string): string {
-  const bearer = getMcpRoomBearer(sessionId, roomKey);
-  return `Connect to my ArielCharts session "${sessionId}" using the MCP server at ${mcpUrl}. Configure that MCP server with the HTTP header "Authorization: Bearer ${bearer}". This session-scoped MCP bearer is distinct from the raw room key people paste into the browser. ${AGENT_WORKFLOW_REQUIREMENTS.join(' ')} Mermaid changes sync collaboratively in real-time. Look up your docs for how to add an MCP server globally.`;
 }
 
 function stripParticipantTabSuffix(name: string): string {
@@ -392,31 +369,6 @@ function renameIdentity(identity: LocalIdentity, baseName: string): LocalIdentit
   };
 }
 
-function countConnectedAgents(participants: Participant[]): number {
-  return participants.filter((participant) => participant.type === 'agent').length;
-}
-
-export function getAgentCountLabel(agentCount: number): string {
-  return `${agentCount} MCP agent${agentCount === 1 ? '' : 's'} in this workspace`;
-}
-
-export function getModalWrappedFocusIndex(
-  activeElementIndex: number,
-  focusableElementCount: number,
-  shiftKey: boolean,
-): number | null {
-  if (focusableElementCount === 0 || activeElementIndex < 0) {
-    return null;
-  }
-  if (shiftKey && activeElementIndex === 0) {
-    return focusableElementCount - 1;
-  }
-  if (!shiftKey && activeElementIndex === focusableElementCount - 1) {
-    return 0;
-  }
-  return null;
-}
-
 function describeActivityCompact(event: ActivityEvent): string {
   switch (event.action) {
     case 'joined':
@@ -429,19 +381,6 @@ function describeActivityCompact(event: ActivityEvent): string {
       return 'updated diagram';
     default:
       return event.action;
-  }
-}
-
-function getCompactConnectionLabel(connectionState: ConnectionState): string {
-  switch (connectionState) {
-    case 'connected':
-      return 'Connected';
-    case 'connecting':
-      return 'Connecting…';
-    case 'reconnecting':
-      return 'Reconnecting…';
-    case 'disconnected':
-      return 'Offline';
   }
 }
 
@@ -585,14 +524,15 @@ export function applyLocalCanvasToolChange(
 
 export function SessionWorkspace({
   initialRoomKey,
+  initialAgentSetup = false,
   sessionId,
   workspaceMode = 'online',
 }: {
   initialRoomKey: string | null;
+  initialAgentSetup?: boolean;
   sessionId: string;
   workspaceMode?: WorkspaceMode;
 }) {
-  const router = useRouter();
   const { resolvedTheme } = useTheme();
   const zenUmlRuntime = useSyncExternalStore(subscribeZenUmlRuntime, getZenUmlRuntimeSnapshot, getZenUmlRuntimeSnapshot);
   const editorHostRef = useRef<HTMLDivElement | null>(null);
@@ -618,9 +558,7 @@ export function SessionWorkspace({
   const flyoutOriginRef = useRef<HTMLButtonElement | null>(null);
   const pendingFlyoutReturnFocusRef = useRef<HTMLButtonElement | null>(null);
   const activityCloseRef = useRef<HTMLButtonElement | null>(null);
-  const connectModalCloseRef = useRef<HTMLButtonElement | null>(null);
-  const connectModalDialogRef = useRef<HTMLDivElement | null>(null);
-  const connectModalReturnFocusRef = useRef<HTMLButtonElement | null>(null);
+  const agentTriggerRef = useRef<HTMLButtonElement>(null);
   const historyRequestSequenceRef = useRef(0);
   const historyPreviewRequestSequenceRef = useRef(0);
   const historyPreviewRef = useRef<DiagramRevision | null>(null);
@@ -649,8 +587,7 @@ export function SessionWorkspace({
   const [collaboration, setCollaboration] = useState<CollaborationState | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [localWorkspacePhase, setLocalWorkspacePhase] = useState<LocalWorkspacePhase>(workspaceMode === 'local' ? 'restoring' : 'ready');
-  const [promotionState, setPromotionState] = useState<PromotionState>('idle');
-  const [promotionError, setPromotionError] = useState<string | null>(null);
+  const { promote, publishing, promotionError } = useWorkspacePromotion(workspaceMode === 'local' ? collaboration?.doc ?? null : null);
   const [displayName, setDisplayName] = useState('Human');
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [remoteCanvasPresence, setRemoteCanvasPresence] = useState<CanvasPresenceEntry[]>([]);
@@ -666,11 +603,11 @@ export function SessionWorkspace({
   const [renderError, setRenderError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [shareCopyState, setShareCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
-  const [promptCopyState, setPromptCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
   const [sourceGitHubCopyState, setSourceGitHubCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
   const [roomKey, setRoomKey] = useState<string | null>(initialRoomKey);
   const [roomKeyAnnouncement, setRoomKeyAnnouncement] = useState('');
-  const [showConnectModal, setShowConnectModal] = useState(false);
+  const [openPanel, setOpenPanel] = useState<'agent' | 'settings' | null>(initialAgentSetup && initialRoomKey ? 'agent' : null);
+  const changeSettingsOpen = useCallback((open: boolean) => setOpenPanel(open ? 'settings' : null), []);
   const [nodePositions, setNodePositions] = useState<DiagramNodePositions>({});
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   // Canvas intent is browser-local and shared by Mermaid and overlay renderers.
@@ -703,7 +640,6 @@ export function SessionWorkspace({
   const [onboardingTextEditId, setOnboardingTextEditId] = useState<string | null>(null);
   const [templatePickerOpenRequest, setTemplatePickerOpenRequest] = useState(0);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const selectPresentedDiagram = useCallback((diagramId: string) => { setActiveDiagramId(diagramId); }, []);
   const presenterFollow = usePresenterFollow(collaboration?.awareness ?? null, activeDiagramId, selectPresentedDiagram);
   const handleCanvasToolChange = useCallback((tool: CanvasTool) => {
@@ -1708,20 +1644,6 @@ export function SessionWorkspace({
   }, [shareCopyState]);
 
   useEffect(() => {
-    if (promptCopyState === 'idle') {
-      return;
-    }
-
-    const timeout = window.setTimeout(() => {
-      setPromptCopyState('idle');
-    }, 1_500);
-
-    return () => {
-      window.clearTimeout(timeout);
-    };
-  }, [promptCopyState]);
-
-  useEffect(() => {
     if (sourceGitHubCopyState === 'idle') {
       return;
     }
@@ -1869,119 +1791,23 @@ export function SessionWorkspace({
     }
   }, [activeDiagramId, cancelHistoryPreview, refreshDiagramHistory, restoreCandidate, returnFocusToRestoreOrigin, sessionId]);
 
-  const getAgentPrompt = useCallback(() => {
-    if (!roomKey) {
-      return null;
-    }
-    const mcpUrl = `${getServerHttpUrl()}/mcp`;
-    return getAgentWorkflowPrompt(sessionId, mcpUrl, roomKey);
-  }, [roomKey, sessionId]);
-
-  const handleCopyAgentPrompt = async () => {
-    const prompt = getAgentPrompt();
-    if (!prompt) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setPromptCopyState('copied');
-    } catch {
-      setPromptCopyState('error');
-    }
-  };
-
   const handleCanvasRenderSettled = useCallback(() => {
     if (historyPreview === null && !awaitingLivePreviewAfterHistory) {
       setHistoryPreviewCameraLock((current) => getNextPreviewCameraLock(current, 'live-render-accepted'));
     }
   }, [awaitingLivePreviewAfterHistory, historyPreview]);
 
-  const closeConnectModal = useCallback(() => {
-    setShowConnectModal(false);
-    const returnFocusTarget = connectModalReturnFocusRef.current;
-    window.requestAnimationFrame(() => {
-      if (returnFocusTarget?.isConnected) {
-        returnFocusTarget.focus({ preventScroll: true });
-      }
-    });
-  }, []);
-
-  const openConnectModal = useCallback((returnFocusTarget: HTMLButtonElement) => {
-    connectModalReturnFocusRef.current = returnFocusTarget;
-    setShowConnectModal(true);
-  }, []);
-
   const resetRoomKey = useCallback(async () => {
     try {
       const replacement = await rotateRoomKey(sessionId);
       setRoomKey(replacement);
       setShareCopyState('idle');
-      setPromptCopyState('idle');
       setRoomKeyAnnouncement('Room key reset. All previously authorized browsers and agents were revoked; share the replacement key to reconnect them.');
     } catch (error) {
       setRoomKeyAnnouncement('The room key could not be reset. Try again.');
       throw error;
     }
   }, [sessionId]);
-
-  const promoteLocalWorkspace = useCallback(async () => {
-    if (workspaceMode !== 'local' || !collaboration || promotionState === 'publishing') return;
-    setPromotionState('publishing');
-    setPromotionError(null);
-    try {
-      const result = await publishLocalWorkspace(collaboration.doc, createRoom);
-      if (result.status === 'changed-before-request') {
-        setPromotionState('error');
-        setPromotionError('Your workspace changed before publishing started. It remains local and editable; try sharing again when you are ready.');
-        return;
-      }
-      if (result.status === 'changed-during-request') {
-        setPromotionState('error');
-        setPromotionError('Your workspace changed while publishing. It remains local and editable. A secure room was created from the earlier snapshot, but it is not connected to this draft.');
-        return;
-      }
-      // This non-secret pointer is written before navigation. The IndexedDB
-      // document intentionally remains as an archived recovery copy.
-      completeLocalWorkspacePromotion(result.room, (room) => {
-        router.replace(getRoomSharePath(room.sessionId, room.roomKey));
-      });
-    } catch {
-      setPromotionState('error');
-      setPromotionError('Your workspace is still saved on this device. Publishing could not finish, so we did not leave this page. If a secure room was created, reopening ArielCharts will resume it from this browser.');
-    }
-  }, [collaboration, promotionState, router, workspaceMode]);
-
-  useEffect(() => {
-    if (!showConnectModal) {
-      return;
-    }
-
-    window.requestAnimationFrame(() => { connectModalCloseRef.current?.focus({ preventScroll: true }); });
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        closeConnectModal();
-        return;
-      }
-      if (event.key !== 'Tab' || !connectModalDialogRef.current?.contains(document.activeElement)) {
-        return;
-      }
-      const focusableElements = [...connectModalDialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)];
-      const activeElementIndex = focusableElements.indexOf(document.activeElement as HTMLElement);
-      const nextIndex = getModalWrappedFocusIndex(activeElementIndex, focusableElements.length, event.shiftKey);
-      if (nextIndex !== null) {
-        event.preventDefault();
-        focusableElements[nextIndex]?.focus({ preventScroll: true });
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [closeConnectModal, showConnectModal]);
 
   useEffect(() => {
     if (!openFlyout) return;
@@ -2029,16 +1855,11 @@ export function SessionWorkspace({
     window.requestAnimationFrame(() => { activityCloseRef.current?.focus(); });
   }, [openFlyout]);
 
-  const connectedAgentCount = countConnectedAgents(participants);
   const isLocalWorkspace = workspaceMode === 'local';
   const editorStatusLabel = isLocalWorkspace ? 'On this device' : getCompactConnectionLabel(connectionState);
   const saveStatusLabel = isLocalWorkspace
     ? localSaveState === 'saved' ? 'Saved on this device' : localSaveState === 'saving' ? 'Saving on this device…' : 'Not saved on this device'
-    : connectionState === 'connected'
-    ? 'Connected'
-    : connectionState === 'disconnected'
-      ? 'Offline'
-      : connectionState === 'reconnecting' ? 'Reconnecting…' : 'Connecting…';
+    : editorStatusLabel;
   const isFlowchart = canUseFlowchartControls(renderedMermaidText, renderedPreview);
   const isSequence = canUseSequenceControls(renderedMermaidText, renderedPreview);
   useEffect(() => {
@@ -2138,7 +1959,6 @@ export function SessionWorkspace({
   const shareButtonLabel = !roomKey
     ? 'Reset key to share'
     : shareCopyState === 'copied' ? 'Copied' : shareCopyState === 'error' ? 'Copy failed' : 'Share';
-  const promptCopyLabel = promptCopyState === 'copied' ? 'Copied' : promptCopyState === 'error' ? 'Copy failed' : 'Copy';
 
   const saveDisplayName = useCallback((displayName: string) => {
     const currentIdentity = currentIdentityRef.current;
@@ -2392,7 +2212,7 @@ export function SessionWorkspace({
     : false, [activeDiagramId, onboardingDismissalVersion, sessionId]);
   const onboardingVisible = canShowWorkspaceOnboarding({
     activeDiagramId,
-    hasCompetingModal: showConnectModal || restoreCandidate !== null || historyPreview !== null || templatePickerOpen || settingsOpen,
+    hasCompetingModal: openPanel !== null || restoreCandidate !== null || historyPreview !== null || templatePickerOpen,
     openFlyout: openFlyout !== null,
     overlayCount: activeOverlayCount,
     source: activeDiagramSource,
@@ -2435,10 +2255,10 @@ export function SessionWorkspace({
   }, [createDiagramFromTemplate, dismissOnboarding]);
 
   useEffect(() => {
-    if (openFlyout === null && !showConnectModal && restoreCandidate === null && historyPreview === null && !templatePickerOpen && !settingsOpen) return;
+    if (openFlyout === null && openPanel === null && restoreCandidate === null && historyPreview === null && !templatePickerOpen) return;
     setOnboardingRequest(null);
     setOnboardingTextEditId(null);
-  }, [historyPreview, openFlyout, restoreCandidate, settingsOpen, showConnectModal, templatePickerOpen]);
+  }, [historyPreview, openFlyout, openPanel, restoreCandidate, templatePickerOpen]);
 
   useEffect(() => {
     setOnboardingRequest((request) => request?.diagramId === activeDiagramId ? request : null);
@@ -2546,38 +2366,27 @@ export function SessionWorkspace({
     >
       <header className="workspace-topbar">
         <div className="workspace-topbar-left">
-          <span className="workspace-logo">{APP_NAME}</span>
+          <span className="workspace-logo" aria-label={APP_NAME}>
+            <span className="workspace-logo-full">{APP_NAME}</span><span className="workspace-logo-short" aria-hidden="true">AC</span>
+          </span>
         </div>
-
         <div className="workspace-topbar-right">
-          <PresenterControls
-            disabled={isLocalWorkspace || historyPreview !== null || connectionState !== 'connected'}
-            followedPeer={presenterFollow.followedPeer}
-            incomingSpotlight={presenterFollow.incomingSpotlight}
-            onAcceptSpotlight={presenterFollow.acceptSpotlight}
-            onFollow={presenterFollow.startFollowing}
-            onIgnoreSpotlight={presenterFollow.ignoreSpotlight}
-            onSpotlight={presenterFollow.requestSpotlight}
-            onStart={presenterFollow.startPresenting}
-            onStop={presenterFollow.stopPresenting}
-            onStopFollowing={presenterFollow.stopFollowing}
-            peers={presenterFollow.peers}
-            presenting={presenterFollow.presenting}
-          />
-          <WorkspaceButton
-            aria-label={isLocalWorkspace ? 'Go online and share this workspace' : roomKey ? 'Copy private room link' : 'Room key unavailable. Reset it in Settings to share'}
-            className="workspace-share-button workspace-touch-label"
-            data-touch-label={isLocalWorkspace ? 'Go online & share' : roomKey ? 'Copy link' : 'Room key unavailable'}
-            data-testid="share-session-button"
-            disabled={promotionState === 'publishing' || (!isLocalWorkspace && !roomKey)}
-            title={isLocalWorkspace ? 'Create a private online room from this device workspace' : roomKey ? 'Copy private room link' : 'Reset the room key in Settings before sharing'}
-            type="button"
-            onClick={isLocalWorkspace ? () => { void promoteLocalWorkspace(); } : handleCopyShareUrl}
-          >
-            {isLocalWorkspace || roomKey ? <Share2 aria-hidden="true" size={15} /> : <KeyRound aria-hidden="true" size={15} />}
-            <span>{isLocalWorkspace ? promotionState === 'publishing' ? 'Going online…' : 'Go online and share' : shareButtonLabel}</span>
-            {shareCopyState === 'copied' ? <Check aria-hidden="true" size={13} /> : null}
-          </WorkspaceButton>
+          {!isLocalWorkspace ? (
+            <PresenterControls
+              disabled={historyPreview !== null || connectionState !== 'connected'}
+              followedPeer={presenterFollow.followedPeer}
+              incomingSpotlight={presenterFollow.incomingSpotlight}
+              onAcceptSpotlight={presenterFollow.acceptSpotlight}
+              onFollow={presenterFollow.startFollowing}
+              onIgnoreSpotlight={presenterFollow.ignoreSpotlight}
+              onSpotlight={presenterFollow.requestSpotlight}
+              onStart={presenterFollow.startPresenting}
+              onStop={presenterFollow.stopPresenting}
+              onStopFollowing={presenterFollow.stopFollowing}
+              peers={presenterFollow.peers}
+              presenting={presenterFollow.presenting}
+            />
+          ) : null}
           <WorkspaceExportMenu
             activeDiagramName={getActiveDiagramName(diagrams, activeDiagramId)}
             canvasExportReady={!renderPending && !historyPreview && !renderError && !zenUmlPresentation.loading && preview?.diagramId === activeDiagramId && preview?.source === mermaidText && Boolean(preview?.svg)}
@@ -2594,17 +2403,41 @@ export function SessionWorkspace({
             workspaceMode={workspaceMode}
           />
           <WorkspaceSettings
-            agentCount={connectedAgentCount}
-            connectionState={connectionState}
+            isOpen={openPanel === 'settings'}
             displayName={displayName}
-            onConnectAgent={isLocalWorkspace ? () => { void promoteLocalWorkspace(); } : openConnectModal}
             onDisplayNameSave={saveDisplayName}
-            onOpenChange={setSettingsOpen}
+            onOpenChange={changeSettingsOpen}
             onResetRoomKey={resetRoomKey}
             roomKey={roomKey}
             workspaceMode={workspaceMode}
-            publishing={promotionState === 'publishing'}
           />
+          <WorkspaceButton
+            aria-label={isLocalWorkspace ? 'Go online and share this workspace' : roomKey ? 'Copy private room link' : 'Room key unavailable. Reset it in Settings to share'}
+            className="workspace-share-button workspace-touch-label"
+            data-touch-label={isLocalWorkspace ? 'Go online & share' : roomKey ? 'Copy link' : 'Room key unavailable'}
+            data-testid="share-session-button"
+            disabled={publishing || (!isLocalWorkspace && !roomKey)}
+            title={isLocalWorkspace ? 'Create a private online room from this device workspace' : roomKey ? 'Copy private room link' : 'Reset the room key in Settings before sharing'}
+            type="button"
+            onClick={isLocalWorkspace ? () => { void promote('share'); } : handleCopyShareUrl}
+          >
+            {shareCopyState === 'copied' ? <Check aria-hidden="true" size={15} />
+              : isLocalWorkspace || roomKey ? <Share2 aria-hidden="true" size={15} /> : <KeyRound aria-hidden="true" size={15} />}
+            <span>{isLocalWorkspace ? publishing ? 'Going online…' : 'Go online and share' : shareButtonLabel}</span>
+          </WorkspaceButton>
+          <WorkspaceButton
+            aria-haspopup="dialog"
+            aria-expanded={openPanel === 'agent'}
+            aria-label="Work with an agent"
+            className="workspace-agent-primary workspace-agent-trigger"
+            data-testid="workspace-agent-trigger"
+            disabled={publishing}
+            onClick={() => setOpenPanel('agent')}
+            ref={agentTriggerRef}
+          >
+            <span className="workspace-agent-full">Work with an agent</span>
+            <span className="workspace-agent-short">Agent</span>
+          </WorkspaceButton>
         </div>
       </header>
 
@@ -3295,35 +3128,20 @@ export function SessionWorkspace({
       }}><p>This removes the diagram’s Mermaid source, layout, canvas notes, drawings, shapes, frames, and layers{isLocalWorkspace ? '.' : ', and associated revision history for everyone in this room.'} This cannot be undone.</p></WorkspaceConfirmation> : null}
       <p aria-live="polite" className="visually-hidden">{roomKeyAnnouncement}</p>
 
-      {showConnectModal ? (
-        <div className="modal-backdrop" onClick={closeConnectModal}>
-          <div className="modal-dialog" ref={connectModalDialogRef} role="dialog" aria-modal="true" aria-labelledby="connect-agent-title" onClick={(event) => { event.stopPropagation(); }}>
-            <div className="modal-header">
-              <span className="modal-title" id="connect-agent-title">Agent connection</span>
-              <WorkspaceButton className="modal-close" ref={connectModalCloseRef} type="button" onClick={closeConnectModal} aria-label="Close">
-                &times;
-              </WorkspaceButton>
-            </div>
-            <div className="modal-body">
-              <div className="modal-connection-details" data-testid="agent-connection-details">
-                <p><span>Session status</span><strong>{connectionLabels[connectionState]}</strong></p>
-                <p><span>Agents</span><strong>{getAgentCountLabel(connectedAgentCount)}</strong></p>
-              </div>
-              {roomKey ? (
-                <div className="modal-prompt-block">
-                  <pre className="modal-prompt-text">{getAgentPrompt()}</pre>
-                  <WorkspaceButton className="workspace-copy-button modal-prompt-copy" type="button" onClick={handleCopyAgentPrompt}>
-                    {promptCopyLabel}
-                  </WorkspaceButton>
-                </div>
-              ) : (
-                <p className="modal-key-unavailable" role="status">
-                  This browser has room access through its cookie, but no shareable key in memory. Open Settings and reset the room key before copying agent instructions.
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
+      {openPanel === 'agent' ? (
+        <WorkspaceAgentDialog
+          triggerRef={agentTriggerRef}
+          onClose={() => setOpenPanel(null)}
+          setup={isLocalWorkspace ? {
+            mode: 'local',
+            onCreate: () => { setOpenPanel(null); void promote('agent'); },
+          } : {
+            mode: 'online', sessionId, roomKey,
+            agentCount: participants.filter((participant) => participant.type === 'agent').length,
+            connectionState,
+            onSettings: () => setOpenPanel('settings'),
+          }}
+        />
       ) : null}
     </main>
   );

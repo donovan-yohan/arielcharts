@@ -3802,6 +3802,7 @@ body:has(.overlay-toolbar-inspector) :is(.workspace-onboarding, .canvas-empty-ch
 @media (max-width: 720px), (max-height: 500px) {
   .workspace-diagram-tab-scroller { container-type: inline-size; }
   .workspace-diagram-tab { max-width: min(220px, 100cqi); }
+  .workspace-diagram-tab:not(.is-active) { max-width: clamp(88px, 40cqi, 160px); }
   .workspace-diagram-tab-input { max-width: calc(100cqi - 18px); }
 
   .presenter-mobile-menu summary {

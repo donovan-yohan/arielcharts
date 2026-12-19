@@ -113,7 +113,7 @@ describe('overlay toolbar safe-lane ownership', () => {
     expect(canvasSource).toMatch(/const canvasElement: HTMLElement = canvas;[^]*?return observeCanvasToolbarSafeLane\(canvasElement, overlay\?\.diagramId,/u);
     expect(canvasSource).toMatch(/toolbarMutationObserver\.disconnect\(\);[^]*?toolbarResizeObserver\.disconnect\(\);[^]*?canvasResizeObserver\.disconnect\(\);[^]*?syncCanvasToolbarSafeLane\(canvas, null\);/u);
     expect(canvasSource).toMatch(/data-overlay-toolbar-safe-top=\{hasOverlayToolbarSafeLane \|\| undefined\}/u);
-    expect(canvasSource).toMatch(/const semanticControlsHeight = controlsToolbarHeight > 0 \? controlsToolbarHeight : 54;[^]*?const semanticControlsSafeBottom = getSemanticControlsSafeBottom\([^]*?canvasToolbarVisibility\.controls,[^]*?canvasToolbarStack\.bottom,[^]*?semanticControlsHeight,/u);
+    expect(canvasSource).toMatch(/const controlsVisible = canShowCanvasControls\([^]*?const semanticControlsHeight = controlsToolbarHeight > 0 \? controlsToolbarHeight : 54;[^]*?const semanticControlsSafeBottom = getSemanticControlsSafeBottom\([^]*?controlsVisible,[^]*?canvasToolbarStack\.bottom,[^]*?semanticControlsHeight,/u);
     expect(canvasSource).toMatch(/const erEditorBottom = semanticControlsSafeBottom;/u);
     expect(canvasSource).not.toMatch(/publishedControlsSafeBottom/u);
     expect(canvasSource).not.toMatch(/observeCanvasControlsSafeBottom|syncCanvasControlsSafeBottom|getRenderedCanvasControlsSafeBottom|IntersectionObserver\(update, \{ root: canvas/u);

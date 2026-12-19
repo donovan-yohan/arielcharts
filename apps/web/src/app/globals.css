@@ -2669,9 +2669,11 @@ code {
   position: absolute;
   top: 12px;
   transform: translateX(-50%);
-  width: min(100%, 790px);
+  width: min(100%, 448px);
   z-index: 2;
 }
+
+.overlay-icon-toolbar:has(.overlay-toolbar-context, .overlay-toolbar-inspector) { width: min(100%, 790px); }
 
 .overlay-toolbar-primary,
 .overlay-toolbar-annotate-actions,
@@ -2698,7 +2700,7 @@ code {
   overflow: hidden;
   padding: 4px;
   pointer-events: none;
-  width: 100%;
+  width: max-content;
 }
 
 .overlay-toolbar-primary-tools {
@@ -2904,7 +2906,7 @@ code {
      chrome moves onto the column that paints. */
   .overlay-icon-toolbar:not([data-tools-expanded='true']) { background: none; border-color: transparent; box-shadow: none; grid-template-columns: max-content 0; width: max-content; }
   .overlay-icon-toolbar:not([data-tools-expanded='true']) > .overlay-toolbar-primary { background: color-mix(in srgb, var(--control-surface) 94%, transparent); border: 1px solid var(--control-border); border-radius: 12px; box-shadow: 0 8px 24px color-mix(in srgb, #000 20%, transparent); }
-  .overlay-toolbar-primary { grid-column: 1; grid-row: 1; min-width: 0; }
+  .overlay-toolbar-primary { grid-column: 1; grid-row: 1; min-width: 0; width: 100%; }
   .overlay-toolbar-secondary { border-left: 1px solid var(--control-border); display: flex; flex-direction: row; grid-column: 2; grid-row: 1; min-width: 0; overflow-x: auto; }
   .overlay-toolbar-secondary.is-expanded { height: 54px; min-height: 54px; overflow: visible; }
   .overlay-toolbar-annotate-actions, .overlay-toolbar-secondary-actions, .overlay-toolbar-secondary > .overlay-toolbar-context { border-top: none; flex: 1 1 0; height: 54px; min-width: 0; overflow-x: auto; width: 100%; }

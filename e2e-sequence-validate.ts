@@ -94,7 +94,7 @@ async function waitForCanvas(page: Page, mode: 'flowchart' | 'sequence' | 'gener
   await page.waitForFunction((expectedMode) => {
     const modeLabel = document.querySelector('[data-testid="diagram-mode"]')?.textContent ?? '';
     const svg = document.querySelector('.diagram-canvas-svg svg');
-    const structuralTools = document.querySelector('form[aria-label="Add Mermaid node"]');
+    const structuralTools = document.querySelector('button[aria-label="Add flowchart node"]');
     const sequenceTools = document.querySelector('[data-testid="sequence-editor-controls"]');
     return !!svg?.getAttribute('viewBox')
       && (expectedMode === 'flowchart'

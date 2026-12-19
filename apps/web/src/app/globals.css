@@ -46,7 +46,6 @@ html[data-theme='light'] {
   --agent-surface: #eef6ef;
   --agent-border: #237a3b;
   --agent-accent: #237a3b;
-  --agent-badge: #237a3b;
   --on-accent: #ffffff;
   --scrim: rgba(13, 13, 12, 0.56);
   --participant-ring: rgba(13, 13, 12, 0.08);
@@ -61,12 +60,12 @@ html[data-theme='light'] {
 
 html[data-theme='dark'] {
   color-scheme: dark;
-  --surface-page: #141414;
+  --surface-page: #000000;
   --surface-raised: #1b1b1b;
   --surface-muted: #242424;
   --surface-inset: #0e0e0e;
   --surface-overlay: rgba(27, 27, 27, 0.97);
-  --surface-canvas: #191919;
+  --surface-canvas: #000000;
   --page-background: var(--surface-page);
   --canvas-grid-dot: rgba(245, 245, 245, 0.19);
   --canvas-item-overlay: rgba(245, 245, 245, 0.08);
@@ -104,7 +103,6 @@ html[data-theme='dark'] {
   --agent-surface: #1c2a1f;
   --agent-border: #67c080;
   --agent-accent: #67c080;
-  --agent-badge: #3e9256;
   --on-accent: #111111;
   --scrim: rgba(0, 0, 0, 0.64);
   --participant-ring: rgba(255, 255, 255, 0.08);
@@ -1215,53 +1213,6 @@ code {
   border: 0;
 }
 
-.workspace-presence-avatars {
-  display: flex;
-  align-items: center;
-  padding-left: 6px;
-}
-
-.workspace-collaborator-overflow {
-  display: none;
-}
-
-.workspace-avatar-stack-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.workspace-avatar {
-  width: 24px;
-  height: 24px;
-  margin-left: -6px;
-  border-radius: 999px;
-  border-width: 2px;
-  border-style: solid;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--on-accent);
-  font-size: 11px;
-  font-weight: 700;
-  font-family: var(--font-sans);
-}
-
-.workspace-avatar:first-child {
-  margin-left: 0;
-}
-
-.workspace-avatar-agent {
-  color: var(--agent-accent);
-}
-
-.workspace-avatar-empty {
-  background: var(--control-surface);
-  border-color: var(--control-border);
-  color: var(--ink-muted);
-  margin-left: 0;
-}
-
 .workspace-main {
   flex: 1;
   min-height: 0;
@@ -1465,10 +1416,12 @@ code {
 .diagram-canvas {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  /* Focus and scrollIntoView must scroll the editor, not the camera and its controls. */
+  overflow: clip;
   overscroll-behavior: contain;
   position: relative;
-  background-color: var(--surface-canvas) !important;
+  touch-action: none;
+  background-color: var(--surface-canvas);
 }
 
 @property --canvas-grid-dot-radius {
@@ -2500,9 +2453,12 @@ code {
 
 .workspace-footer-avatars {
   gap: 5px;
+  min-width: 0;
+  overflow-x: auto;
 }
 
 .workspace-footer-avatar {
+  flex: none;
   width: 24px;
   height: 24px;
   display: inline-flex;
@@ -2515,7 +2471,13 @@ code {
 }
 
 .workspace-footer-avatar-agent {
-  border-style: dashed;
+  background: var(--agent-surface);
+  border: 1px dashed var(--agent-border);
+  color: var(--agent-accent);
+}
+
+.workspace-collaborator-overflow {
+  display: none;
 }
 
 .workspace-save-status {
@@ -3087,10 +3049,6 @@ code {
     gap: 5px;
   }
 
-  .workspace-presence-avatars {
-    padding-left: 0;
-  }
-
   .presenter-mobile-menu summary {
     width: 44px;
     min-width: 44px;
@@ -3350,12 +3308,25 @@ code {
   }
 
   .workspace-footer {
+    gap: 6px;
     min-height: var(--workspace-mobile-footer-height);
     padding: 7px 10px max(7px, env(safe-area-inset-bottom));
   }
 
   .workspace-footer-left {
-    gap: 10px;
+    gap: 6px;
+  }
+
+  .workspace-footer-avatars {
+    gap: 0;
+  }
+
+  .workspace-footer-avatar + .workspace-footer-avatar {
+    margin-left: -5px;
+  }
+
+  .workspace-save-status {
+    gap: 5px;
   }
 
   .workspace-collaborator-count,
@@ -3363,12 +3334,12 @@ code {
     display: none;
   }
 
-  .workspace-presence-avatars .workspace-avatar-stack-item:nth-child(n + 4),
   .workspace-footer-avatars .workspace-footer-avatar:nth-child(n + 4) {
     display: none;
   }
 
   .workspace-collaborator-overflow {
+    margin-left: 2px;
     min-width: 28px;
     height: 24px;
     display: inline-flex;
@@ -3378,10 +3349,6 @@ code {
     border-radius: 999px;
     color: var(--ink-muted);
     font: 700 10px var(--font-sans);
-  }
-
-  .workspace-save-status-label {
-    display: none;
   }
 
   .workspace-flyout {
@@ -3464,11 +3431,6 @@ code {
   scroll-padding-bottom: var(--canvas-controls-toolbar-safe-bottom);
   scroll-padding-top: var(--overlay-toolbar-safe-top);
   top: var(--overlay-toolbar-safe-top);
-}
-
-.diagram-canvas-shell[data-overlay-toolbar-safe-top='true'] > .canvas-semantic-editor {
-  --canvas-semantic-editor-top: max(72px, var(--overlay-toolbar-safe-top, 0px));
-  top: var(--canvas-semantic-editor-top);
 }
 
 /* Connect agent modal */
@@ -3600,20 +3562,6 @@ code {
 }
 
 @media (max-width: 420px), (max-height: 500px) {
-  .canvas-semantic-editor {
-    /* The portalled toolbar can move beneath an error banner. Semantic forms
-       use the same measured lane instead of a stale fixed top inset. */
-    --canvas-semantic-editor-top: max(72px, var(--overlay-toolbar-safe-top, 0px));
-    top: var(--canvas-semantic-editor-top);
-  }
-
-  .canvas-treemap-venn-editor {
-    max-height: calc(100% - var(--canvas-semantic-editor-top) - 12px) !important;
-    overflow-y: auto !important;
-    overscroll-behavior: contain;
-    touch-action: pan-y;
-  }
-
   .canvas-treemap-venn-editor form {
     box-sizing: border-box;
     display: grid;
@@ -3798,6 +3746,16 @@ body:has(.overlay-toolbar-inspector) :is(.workspace-onboarding, .canvas-empty-ch
 .workspace-control-input:is([type='checkbox'], [type='radio']) { accent-color: var(--selection); flex: 0 0 18px; height: 18px; min-height: 18px; min-width: 18px; padding: 0; width: 18px; }
 .workspace-control-input[aria-invalid='true'] { border-color: var(--status-danger); }
 :is(button, input, select, textarea, summary, a[href]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.canvas-controls-layer {
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+  z-index: 20;
+}
+.canvas-controls-layer > [data-workspace-panel='semantic']:not(.is-centered),
+.canvas-paired-semantic-panels:not([data-stacked]) > [data-workspace-panel='semantic'] {
+  top: var(--overlay-toolbar-safe-top, auto);
+}
 [data-workspace-panel='semantic'] {
   --workspace-control-height: 44px;
   background: var(--surface-raised);
@@ -3816,7 +3774,7 @@ body:has(.overlay-toolbar-inspector) :is(.workspace-onboarding, .canvas-empty-ch
   pointer-events: auto;
   position: absolute;
   right: 12px;
-  top: auto;
+  touch-action: pan-y;
   transform: none;
   width: min(400px, calc(100% - 24px));
   z-index: 9;
@@ -3905,17 +3863,12 @@ body:has(.overlay-toolbar-inspector) :is(.workspace-onboarding, .canvas-empty-ch
 }
 .workspace-feedback-stack:empty { display: none; }
 .workspace-feedback-stack > .error-banner { background: var(--surface-raised); left: auto; max-height: none; position: static; top: auto; transform: none; width: 100%; }
-.workspace-save-status-label { display: inline; }
 .overlay-toolbar-section-label { font: 600 12px/1.35 var(--font-sans); letter-spacing: normal; text-transform: none; }
 .overlay-toolbar-inspector { overscroll-behavior: contain; }
 @media (max-width: 720px) {
   [data-workspace-panel='semantic'] {
     right: 24px;
     width: min(400px, calc(100% - 48px));
-  }
-  .diagram-canvas-shell > [data-workspace-panel='semantic'],
-  .canvas-paired-semantic-panels[data-stacked='true'] {
-    max-height: min(58vh, 480px, max(44px, calc(100% - var(--overlay-toolbar-safe-top, 56px) - var(--canvas-controls-toolbar-safe-bottom, 0px)))) !important;
   }
 }
 @media (max-width: 720px), (pointer: coarse) {
@@ -3924,8 +3877,6 @@ body:has(.overlay-toolbar-inspector) :is(.workspace-onboarding, .canvas-empty-ch
   [data-workspace-panel='semantic'] { padding: 12px; }
   [data-workspace-panel='semantic'] .workspace-control-field { flex-basis: 100%; }
   [data-workspace-panel='semantic'] label:has(> input:is([type='checkbox'], [type='radio'])) { min-height: 44px; }
-  .workspace-save-status-label { display: inline; font-size: 12px; }
-  .workspace-footer-avatars { display: none; }
 }
 @media (forced-colors: active) {
   :is(button, input, select, textarea, summary, a[href]):focus-visible { outline-color: Highlight; }

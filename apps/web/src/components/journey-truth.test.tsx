@@ -27,8 +27,16 @@ describe('journey status truth', () => {
     expect(getConnectionStatusLabel('disconnected', 2)).toBe('2 MCP agents in this workspace');
   });
   it('shows the device statement once', () => {
-    const html = renderToStaticMarkup(<WorkspaceFooter activityCount={0} activityOpen={false} activityStatusLabel="Saved on this device" connectionState="connected" getAvatarText={() => ''} getParticipantName={() => ''} isLocalWorkspace onActivityToggle={() => {}} participants={[]} saveStatusLabel="Saved on this device" />);
+    const html = renderToStaticMarkup(<WorkspaceFooter activityCount={0} activityOpen={false} connectionState="connected" getParticipantName={({ name }) => name} isLocalWorkspace onActivityToggle={() => {}} participants={[]} saveStatusLabel="Saved on this device" />);
     expect(html.match(/>Saved on this device</g)?.length).toBe(1);
     expect(html).not.toContain('workspace-live-label');
+    expect(html).not.toContain('Session presence');
+  });
+  it('describes room members and the exact compact overflow in a single presence group', () => {
+    const participants = ['Ada', 'Ben', 'Cam', 'Dee'].map((name) => ({ name, color: '#444444', type: 'human' as const }));
+    const html = renderToStaticMarkup(<WorkspaceFooter activityCount={0} activityOpen={false} connectionState="connected" getParticipantName={({ name }) => name} onActivityToggle={() => {}} participants={participants} saveStatusLabel="Connected" />);
+    expect(html.match(/aria-label="Session presence"/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="Ada, human"');
+    expect(html).toContain('aria-label="1 more collaborator"');
   });
 });

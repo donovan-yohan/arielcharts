@@ -79,9 +79,8 @@ describe('mobile workspace CSS contracts', () => {
     expect(landscapeCss).not.toContain(':has(');
   });
 
-  it('puts desktop and tablet semantic panels below the measured active toolbar lane', () => {
+  it('puts the canvas sibling sequence editor below the measured active toolbar lane', () => {
     expect(css).toMatch(/\.diagram-canvas-shell\[data-overlay-toolbar-safe-top='true'\] > \.canvas-sequence-editor:not\(\.is-centered\)\s*\{[^}]*top:\s*var\(--overlay-toolbar-safe-top\);/u);
-    expect(css).toMatch(/\.diagram-canvas-shell\[data-overlay-toolbar-safe-top='true'\] > \.canvas-semantic-editor\s*\{[^}]*--canvas-semantic-editor-top:\s*max\(72px, var\(--overlay-toolbar-safe-top, 0px\)\);[^}]*top:\s*var\(--canvas-semantic-editor-top\);/u);
   });
 
   it('keeps selected transform controls outside clipped objects with touch-safe hit areas', () => {
@@ -112,7 +111,7 @@ describe('mobile workspace CSS contracts', () => {
     expect(mobileCss).toMatch(/\.workspace-topbar\s*\{[^}]*justify-content:\s*flex-start;[^}]*gap:\s*6px;/u);
     expect(mobileCss).toMatch(/\.workspace-topbar-left\s*\{[^}]*flex:\s*0 1 auto;[^}]*overflow:\s*hidden;/u);
     expect(mobileCss).toMatch(/\.workspace-topbar-right\s*\{[^}]*flex:\s*1 1 auto;[^}]*margin-left:\s*auto;/u);
-    expect(mobileCss).toMatch(/\.workspace-presence-avatars\s*\{[^}]*padding-left:\s*0;/u);
+    expect(css).not.toContain('.workspace-presence-avatars');
     expect(mobileCss).toMatch(/\.workspace-export-menu > \.workspace-icon-button\s*\{[^}]*width:\s*44px;[^}]*min-width:\s*44px;[^}]*justify-content:\s*center;/u);
     expect(mobileCss).toMatch(/\.presenter-mobile-menu summary\s*\{[^}]*width:\s*44px;[^}]*min-width:\s*44px;[^}]*font-size:\s*0;/u);
   });
@@ -176,13 +175,9 @@ describe('narrow sequence controls', () => {
 });
 
 describe('narrow hierarchy controls', () => {
-  it('keeps only Treemap and Venn source-form panels bounded, scrollable, and touch-sized', () => {
-    expect(css).toMatch(/@media \(max-width: 420px\), \(max-height: 500px\)\s*\{\s*\.canvas-semantic-editor\s*\{[^}]*--canvas-semantic-editor-top:\s*max\(72px, var\(--overlay-toolbar-safe-top, 0px\)\);[^}]*top:\s*var\(--canvas-semantic-editor-top\);/u);
-    expect(narrowCanvasCss).toMatch(/\.canvas-semantic-editor\s*\{[^}]*--canvas-semantic-editor-top:\s*max\(72px, var\(--overlay-toolbar-safe-top, 0px\)\);[^}]*top:\s*var\(--canvas-semantic-editor-top\);/u);
-    expect(narrowCanvasCss).toMatch(/\.canvas-treemap-venn-editor\s*\{[^}]*max-height:\s*calc\(100% - var\(--canvas-semantic-editor-top\) - 12px\) !important;[^}]*overflow-y:\s*auto !important;[^}]*overscroll-behavior:\s*contain;[^}]*touch-action:\s*pan-y;/u);
-    const hierarchyRule = narrowCanvasCss.match(/\.canvas-treemap-venn-editor\s*\{([^}]+)\}/u)?.[1];
-    expect(hierarchyRule).toBeDefined();
-    expect(hierarchyRule).not.toMatch(/(?:^|\s)(?:left|right|width):/u);
+  it('keeps Treemap and Venn controls touch-sized inside the shared scroll owner', () => {
+    expect(css).toMatch(/\[data-workspace-panel='semantic'\] \{[^}]*overflow: auto;[^}]*overscroll-behavior: contain;[^}]*touch-action: pan-y;/u);
+    expect(narrowCanvasCss).not.toMatch(/\.canvas-treemap-venn-editor\s*\{[^}]*(?:left|right|width|max-height):/u);
     expect(narrowCanvasCss).toMatch(/\.canvas-treemap-venn-editor input,[^}]*\.canvas-treemap-venn-editor select,[^}]*\.canvas-treemap-venn-editor button\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/u);
     expect(narrowCanvasCss).not.toMatch(/\.canvas-hierarchy-editor\s*\{/u);
   });

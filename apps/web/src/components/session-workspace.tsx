@@ -16,7 +16,7 @@ import { DiagramCanvas, type CanvasCameraState } from './diagram-canvas';
 import { PresenterControls } from './presenter-controls';
 import { useTheme } from './theme-provider';
 import { WorkspaceFlyouts } from './workspace-flyouts';
-import { getCompactCollaboratorOverflowCount, WorkspaceFooter } from './workspace-footer';
+import { WorkspaceFooter } from './workspace-footer';
 import { WorkspaceSettings } from './workspace-settings';
 import { observeLocalWorkspaceDurability, type LocalWorkspaceSaveState } from '../lib/local-workspace-durability';
 import { captureWorkspaceConsentScope, isWorkspaceConsentScopeCurrent, type WorkspaceConsentScope } from '../lib/workspace-consent';
@@ -329,26 +329,6 @@ function formatTimestamp(timestamp: number): string {
   }).format(timestamp);
 }
 
-function getParticipantAvatarText(participant: Participant): string {
-  const displayName = stripParticipantTabSuffix(participant.name);
-
-  if (participant.type === 'agent') {
-    return 'AI';
-  }
-
-  const words = displayName
-    .trim()
-    .split(/[^a-zA-Z0-9]+/)
-    .filter(Boolean);
-
-  if (words.length >= 2) {
-    return `${words[0]?.[0] ?? ''}${words[1]?.[0] ?? ''}`.toUpperCase();
-  }
-
-  const compact = displayName.replace(/[^a-zA-Z0-9]/g, '');
-  return compact.slice(0, 2).toUpperCase() || '??';
-}
-
 export const AGENT_WORKFLOW_REQUIREMENTS = [
   'First call getSession to see the named diagrams, stable IDs, and current session revision.',
   'Create a new tab only with getSession\'s latest revision as expectedRevision.',
@@ -410,10 +390,6 @@ function renameIdentity(identity: LocalIdentity, baseName: string): LocalIdentit
     ...identity,
     name: tabSuffix ? `${trimmedBaseName}-${tabSuffix}` : trimmedBaseName,
   };
-}
-
-function getParticipantBorderStyle(type: Participant['type']): 'solid' | 'dashed' {
-  return type === 'agent' ? 'dashed' : 'solid';
 }
 
 function countConnectedAgents(participants: Participant[]): number {
@@ -2056,14 +2032,9 @@ export function SessionWorkspace({
     window.requestAnimationFrame(() => { activityCloseRef.current?.focus(); });
   }, [openFlyout]);
 
-  const activeParticipantCount = participants.length;
-  const overflowCollaboratorCount = getCompactCollaboratorOverflowCount(activeParticipantCount);
   const connectedAgentCount = countConnectedAgents(participants);
   const isLocalWorkspace = workspaceMode === 'local';
   const editorStatusLabel = isLocalWorkspace ? 'On this device' : getCompactConnectionLabel(connectionState);
-  const activityStatusLabel = isLocalWorkspace
-    ? 'saved on this device'
-    : `${activeParticipantCount} collaborator${activeParticipantCount === 1 ? '' : 's'}`;
   const saveStatusLabel = isLocalWorkspace
     ? localSaveState === 'saved' ? 'Saved on this device' : localSaveState === 'saving' ? 'Saving on this device…' : 'Not saved on this device'
     : connectionState === 'connected'
@@ -2596,36 +2567,6 @@ export function SessionWorkspace({
             peers={presenterFollow.peers}
             presenting={presenterFollow.presenting}
           />
-          <div data-testid="presence-bar" className="workspace-presence-avatars" aria-label={isLocalWorkspace ? 'This device' : 'Session presence'}>
-            {participants.length > 0 ? (
-              participants.map((participant, index) => (
-                <div
-                  className="workspace-avatar-stack-item"
-                  key={`${participant.name}-${participant.type}`}
-                >
-                  <div
-                    aria-label={`${getParticipantDisplayName(participant)}, ${participant.type}`}
-                    className={`workspace-avatar workspace-avatar-${participant.type}`}
-                    role="img"
-                    style={{
-                      backgroundColor: participant.type === 'agent' ? 'var(--agent-surface)' : participant.color,
-                      borderColor: participant.type === 'agent' ? 'var(--agent-border)' : 'var(--surface-inset)',
-                      borderStyle: getParticipantBorderStyle(participant.type),
-                      zIndex: participants.length - index,
-                    }}
-                    title={getParticipantDisplayName(participant)}
-                  >
-                    {getParticipantAvatarText(participant)}
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div className="workspace-avatar workspace-avatar-empty">--</div>
-            )}
-            {overflowCollaboratorCount > 0 ? (
-              <span aria-label={`${overflowCollaboratorCount} more collaborators`} className="workspace-collaborator-overflow" data-testid="topbar-collaborator-overflow">+{overflowCollaboratorCount}</span>
-            ) : null}
-          </div>
           <WorkspaceButton
             aria-label={isLocalWorkspace ? 'Go online and share this workspace' : roomKey ? 'Copy private room link' : 'Room key unavailable. Reset it in Settings to share'}
             className="workspace-share-button workspace-touch-label"
@@ -2736,7 +2677,6 @@ export function SessionWorkspace({
 
           <DiagramCanvas
             key={activeDiagramId ?? 'no-active-diagram'}
-            className="diagram-canvas"
             emptyMessage={canvasGuidance.emptyMessage}
             emptyState={canvasGuidance.emptyState}
             graph={renderedPreview?.flowchartSnapshot ?? null}
@@ -3326,9 +3266,7 @@ export function SessionWorkspace({
       <WorkspaceFooter
         activityCount={activity.length}
         activityOpen={openFlyout === 'activity'}
-        activityStatusLabel={activityStatusLabel}
         connectionState={connectionState}
-        getAvatarText={getParticipantAvatarText}
         getParticipantName={getParticipantDisplayName}
         isLocalWorkspace={isLocalWorkspace}
         onActivityToggle={(origin) => { toggleFlyout('activity', origin); }}

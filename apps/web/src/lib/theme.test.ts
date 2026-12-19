@@ -54,12 +54,14 @@ describe('theme preferences', () => {
 
     expect(light).toMatchObject({
       background: '#f9f9f4',
+      edgeLabelBackground: '#f9f9f4',
       lineColor: '#5f5f5a',
       primaryColor: '#ffffff',
       primaryTextColor: '#252522',
     });
     expect(dark).toMatchObject({
-      background: '#191919',
+      background: '#000000',
+      edgeLabelBackground: '#000000',
       lineColor: '#b3b3b3',
       primaryColor: '#252525',
       primaryTextColor: '#e7e7e7',
@@ -76,7 +78,9 @@ describe('theme preferences', () => {
   });
 
   it('keeps the exact neutral graphical fallback stroke above 3:1 on both canvases', () => {
-    expect(getContrastRatio('#5f5f5a', '#f9f9f4')).toBeGreaterThanOrEqual(3);
-    expect(getContrastRatio('#929292', '#191919')).toBeGreaterThanOrEqual(3);
+    for (const theme of ['light', 'dark'] as const) {
+      const { primaryBorderColor, background } = getMermaidThemeVariables(theme);
+      expect(getContrastRatio(primaryBorderColor, background)).toBeGreaterThanOrEqual(3);
+    }
   });
 });

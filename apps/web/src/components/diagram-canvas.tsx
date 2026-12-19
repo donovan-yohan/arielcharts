@@ -133,7 +133,6 @@ export interface SemanticFormMutationResult {
 type SemanticFormActionResult = boolean | void | SemanticFormMutationResult;
 
 export interface DiagramCanvasProps {
-  className?: string;
   emptyMessage?: string | null;
   graph: FlowchartSnapshot | null;
   interactionMode?: 'select' | 'connect' | 'laser';
@@ -1053,7 +1052,6 @@ function canHandleCanvasWheel(target: EventTarget | null, root: HTMLDivElement):
 }
 
 export function DiagramCanvas({
-  className,
   emptyMessage = 'Start from a template, or open Source to write Mermaid.',
   emptyState = null,
   graph,
@@ -3803,7 +3801,7 @@ export function DiagramCanvas({
     >
     <div
       aria-label="Interactive diagram canvas"
-      className={className}
+      className="diagram-canvas"
       data-panning={spacePressed || overlay?.tool === 'hand' || isPanning || undefined}
       data-overlay-toolbar-safe-top={hasOverlayToolbarSafeLane || undefined}
       data-selected-node-ids={getCanonicalSelectionAttribute(selection)}
@@ -3845,15 +3843,7 @@ export function DiagramCanvas({
       }}
       ref={containerRef}
       role="application"
-      style={{
-        background: 'var(--surface-canvas)',
-        cursor: canvasCursor,
-        flex: 1,
-        minHeight: 0,
-        overflow: 'hidden',
-        position: 'relative',
-        touchAction: 'none',
-      }}
+      style={{ cursor: canvasCursor }}
       tabIndex={0}
     >
       {shortcutsOpen ? (
@@ -4327,7 +4317,7 @@ export function DiagramCanvas({
         ) : null}
       </div>
 
-      <div onClick={(event) => { event.stopPropagation(); }} style={{ inset: 0, pointerEvents: 'none', position: 'absolute', zIndex: 20 }}>
+      <div className="canvas-controls-layer" onClick={(event) => { event.stopPropagation(); }}>
         {isFlowchart && !readOnly && emptyState === null ? (
           <form
             aria-label="Add Mermaid node"

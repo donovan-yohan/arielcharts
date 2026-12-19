@@ -8,7 +8,9 @@ token file or component inventory alone establishes adoption.
 
 ## Direction and ownership
 
-Preserve the warm-neutral whiteboard and chalkboard palette, rounded sans,
+Use a warm whiteboard in light mode and pure black (`#000000`) for the page,
+canvas and Mermaid background in dark mode. Reserve dark grays for raised
+controls and diagram objects. Preserve authored colors, rounded sans, the
 Mermaid-first expanding toolbar pill, contextual menus, and canvas-first shell.
 Keep Next.js, native React controls, CodeMirror, Mermaid, React Flow, and the
 existing source/scene authorities. Do not introduce a framework migration or a

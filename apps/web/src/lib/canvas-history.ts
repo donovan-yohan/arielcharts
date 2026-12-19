@@ -72,7 +72,11 @@ function changedKeys<T>(before: Map<string, T>, after: Map<string, T>): string[]
 export class CanvasHistoryCoordinator {
   private readonly undoStack: CanvasHistoryCommand[] = [];
   private readonly redoStack: CanvasHistoryCommand[] = [];
-  private beforeTransaction: CanvasHistorySnapshot | null = null;
+  private pending: {
+    transaction: Y.Transaction;
+    before: CanvasHistorySnapshot;
+    lease: CanvasHistoryActionLease | null;
+  } | null = null;
   private activeLease: CanvasHistoryActionLease | null = null;
   private readonly actions = new Map<symbol, CanvasHistoryActionState>();
   private readonly beforeListener: (transaction: Y.Transaction) => void;
@@ -85,13 +89,16 @@ export class CanvasHistoryCoordinator {
     private readonly positions: Y.Map<DiagramNodePosition>,
   ) {
     this.beforeListener = (transaction) => {
-      this.beforeTransaction = localCanvasOrigins.has(transaction.origin) ? this.snapshot() : null;
+      // Yjs observers can start another transaction before afterTransaction,
+      // even just to read a text delta. Seal the prior edit before the next write.
+      this.finishPending();
+      if (localCanvasOrigins.has(transaction.origin)) {
+        this.pending = { transaction, before: this.snapshot(), lease: this.activeLease };
+      }
     };
     this.afterListener = (transaction) => {
-      const before = this.beforeTransaction;
-      this.beforeTransaction = null;
-      const localCanvasMutation = localCanvasOrigins.has(transaction.origin);
-      if (!localCanvasMutation) {
+      if (this.pending?.transaction === transaction) this.finishPending();
+      if (!localCanvasOrigins.has(transaction.origin)) {
         // Never compose a canvas-source command across another writer's Y.Text
         // change. If this lease later includes source, undo consumes it stale
         // rather than restoring an old full-string snapshot over the peer.
@@ -99,18 +106,7 @@ export class CanvasHistoryCoordinator {
           && [...transaction.changedParentTypes.keys()].some((type) => (type as unknown) === this.source)) {
           for (const action of this.actions.values()) action.sourceConflicted = true;
         }
-        return;
       }
-      if (!before) return;
-      const after = this.snapshot();
-      const lease = this.activeLease;
-      if (lease) {
-        const action = this.actions.get(lease.id);
-        if (!action) return;
-        action.command = action.command ? this.compose(action.command, before, after) : this.delta(before, after);
-        return;
-      }
-      this.push(this.delta(before, after));
     };
     doc.on('beforeTransaction', this.beforeListener);
     doc.on('afterTransaction', this.afterListener);
@@ -125,7 +121,7 @@ export class CanvasHistoryCoordinator {
   clear(): void {
     this.undoStack.length = 0;
     this.redoStack.length = 0;
-    this.beforeTransaction = null;
+    this.pending = null;
     this.activeLease = null;
     this.actions.clear();
   }
@@ -175,6 +171,20 @@ export class CanvasHistoryCoordinator {
   withAction<T>(run: () => T): T {
     const lease = this.beginAction();
     try { return this.runAction(lease, run); } finally { this.endAction(lease); }
+  }
+
+  private finishPending(): void {
+    if (!this.pending) return;
+    const { before, lease } = this.pending;
+    this.pending = null;
+    const after = this.snapshot();
+    if (lease) {
+      const action = this.actions.get(lease.id);
+      if (!action) return;
+      action.command = action.command ? this.compose(action.command, before, after) : this.delta(before, after);
+      return;
+    }
+    this.push(this.delta(before, after));
   }
 
   private snapshot(): CanvasHistorySnapshot {

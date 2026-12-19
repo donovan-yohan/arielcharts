@@ -125,8 +125,8 @@ export function WorkspaceAgentDialog({ setup, onClose, triggerRef }: WorkspaceAg
             <WorkspaceButton onClick={setup.onSettings}>Open Settings</WorkspaceButton>
           </>}
           <div className="modal-connection-details" data-testid="agent-connection-details">
-            <p><span>Session status</span><strong>{getCompactConnectionLabel(setup.connectionState)}</strong></p>
-            <p><span>Agents</span><strong>{getAgentCountLabel(setup.agentCount)}</strong></p>
+            <p>Room connection: <strong>{getCompactConnectionLabel(setup.connectionState)}</strong></p>
+            <p>{getAgentCountLabel(setup.agentCount)}</p>
           </div>
         </>}
       </div>

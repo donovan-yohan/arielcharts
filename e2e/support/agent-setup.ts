@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { assert } from './assert.ts';
 import { DESKTOP_VIEWPORT, MOBILE_LANDSCAPE_VIEWPORT, MOBILE_VIEWPORT, NARROW_MOBILE_VIEWPORT, TABLET_VIEWPORT, saveScreenshot, type BrowserHarness } from './browser.ts';
 import { assertContainedInViewport, assertContrastAtLeast, assertTouchTarget, verifiedClick } from './interactions.ts';
-import { canonicalSource, closeFlyout, ensureSourceFlyoutOpen, replaceSource, waitForSource } from './workspace.ts';
+import { assertActiveTabVisible, canonicalSource, closeFlyout, createBlankDiagram, ensureSourceFlyoutOpen, replaceSource, waitForSource } from './workspace.ts';
 
 export const AGENT_TRIGGER = 'workspace-agent-trigger';
 export const agentDialog = (page: Page) => page.getByRole('dialog', { name: 'Work with an agent', exact: true });
@@ -81,13 +81,20 @@ export async function expectAgentRetry(browser: BrowserHarness, baseUrl: string,
     await create.tap();
     await expect(page.getByTestId('workspace-promotion-error')).toBeVisible();
     const scroller = page.getByTestId('editor-root').locator('.cm-scroller');
-    for (const viewport of [{ width: 667, height: 375 }, { width: 568, height: 320 }]) {
+    for (const viewport of [{ width: 667, height: 375 }, { width: 568, height: 320 }, { width: 480, height: 320 }, { width: 421, height: 320 }]) {
       await page.setViewportSize(viewport);
       await expect(scroller).toHaveCount(1);
       const bounds = await scroller.boundingBox();
       assert(bounds && bounds.height >= 44, `Failed promotion left ${bounds?.height ?? 0}px for Source at ${viewport.width}.`);
       await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
       await expect(page.locator('.cm-content')).toBeFocused();
+      await expect.poll(() => scroller.evaluate((root) => {
+        const gutter = root.querySelector('.cm-gutters')!.getBoundingClientRect();
+        const firstLine = document.createRange();
+        firstLine.selectNodeContents(root.querySelector('.cm-line')!);
+        return firstLine.getBoundingClientRect().left >= gutter.right && root.scrollWidth <= root.clientWidth;
+      }), { message: `${viewport.width}: short source should not scroll behind line numbers` }).toBe(true);
+      await assertActiveTabVisible(page, `retry ${viewport.width}`);
       await saveScreenshot(page, `agent-retry-${viewport.width}`);
     }
     await page.keyboard.press('ControlOrMeta+End');
@@ -226,10 +233,12 @@ export async function expectAgentPromotion(browser: BrowserHarness, baseUrl: str
     await ensureSourceFlyoutOpen(author);
     await waitForSource(author, published);
     await closeFlyout(author, 'source');
-    for (const viewport of [DESKTOP_VIEWPORT, TABLET_VIEWPORT, MOBILE_VIEWPORT, NARROW_MOBILE_VIEWPORT, MOBILE_LANDSCAPE_VIEWPORT]) {
+    await createBlankDiagram(author);
+    for (const viewport of [DESKTOP_VIEWPORT, TABLET_VIEWPORT, MOBILE_VIEWPORT, NARROW_MOBILE_VIEWPORT, MOBILE_LANDSCAPE_VIEWPORT, { width: 568, height: 320 }, { width: 480, height: 320 }, { width: 421, height: 320 }]) {
       await author.setViewportSize(viewport);
       await author.emulateMedia({ colorScheme: viewport.width === 320 || viewport.width === 1440 ? 'dark' : 'light' });
       await expectAgentHeader(author, `online ${viewport.width}`);
+      await assertActiveTabVisible(author, `online ${viewport.width}`);
       await saveScreenshot(author, `agent-online-${viewport.width}`);
       const exportButton = author.getByRole('button', { name: 'Export', exact: true });
       await verifiedClick(author, exportButton, 'open export beside agent');

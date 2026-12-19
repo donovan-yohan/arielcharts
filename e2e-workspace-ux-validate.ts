@@ -50,6 +50,7 @@ import {
   FLOWCHART_FIXTURE,
   INVALID_MERMAID_FIXTURE,
   activeTabName,
+  assertActiveTabVisible,
   canonicalSource,
   closeFlyout,
   createDiagramFromTemplate,
@@ -5171,10 +5172,10 @@ async function expectAgentConnectionModal(
   await ensureFlyout(page, 'source');
   const zeroAgentModal = await openAgentConnectionModal(page);
   const zeroAgentDetails = zeroAgentModal.getByTestId('agent-connection-details');
-  assert(/Session status\s+(Connected|Connecting|Reconnecting|Offline)/u.test(await zeroAgentDetails.innerText()),
-    `Agent connection modal omitted the session status: ${JSON.stringify(await zeroAgentDetails.innerText())}.`);
-  assert(/Agents\s+0 MCP agents in this workspace/u.test(await zeroAgentDetails.innerText()),
-    `Agent connection modal omitted the zero-agent detail: ${JSON.stringify(await zeroAgentDetails.innerText())}.`);
+  await expect(zeroAgentDetails.locator('p')).toHaveText([
+    /^Room connection: (Connected|Connecting|Reconnecting|Offline)$/u,
+    '0 MCP agents in this workspace',
+  ]);
   const copyAction = zeroAgentModal.getByRole('button', { name: 'Copy prompt', exact: true });
   await saveScreenshot(page, 'issue-28-agent-connection-modal');
   const closeAction = zeroAgentModal.getByRole('button', { name: 'Close', exact: true });
@@ -5209,9 +5210,7 @@ async function expectAgentConnectionModal(
   try {
     const activeAgentModal = await openAgentConnectionModal(page);
     const activeAgentDetails = activeAgentModal.getByTestId('agent-connection-details');
-    await expect(activeAgentDetails).toContainText('1 MCP agent in this workspace', { timeout: 15_000 });
-    assert(/Agents\s+1 MCP agent in this workspace/u.test(await activeAgentDetails.innerText()),
-      `Agent connection modal omitted the active-agent detail: ${JSON.stringify(await activeAgentDetails.innerText())}.`);
+    await expect(activeAgentDetails.locator('p').last()).toHaveText('1 MCP agent in this workspace', { timeout: 15_000 });
     await page.keyboard.press('Escape');
     await activeAgentModal.waitFor({ state: 'detached', timeout: 15_000 });
     await waitForFocusedTestId(page, AGENT_TRIGGER, 'Escaping active-agent connection details');
@@ -7011,37 +7010,6 @@ async function assertVisiblePhoneActionTargets(page: Page, label: string, state:
 async function assertPhoneSurface(page: Page, label: string, state: string): Promise<void> {
   await assertVisiblePhoneActionTargets(page, label, state);
   await assertPhoneViewportEvidence(page, label, state);
-}
-
-async function assertActiveTabVisible(page: Page, label: string): Promise<void> {
-  const activeTab = page.locator('[role="tab"][aria-selected="true"]');
-  await activeTab.waitFor({ state: 'visible', timeout: 15_000 });
-  let geometry: { scrollerLeft: number; scrollerRight: number; tabLeft: number; tabRight: number } | null = null;
-  try {
-    await expect.poll(async () => {
-      geometry = await activeTab.evaluate((tab) => {
-        const scroller = tab.closest('[data-testid="diagram-tab-bar"]')?.querySelector('.workspace-diagram-tab-scroller');
-        if (!(scroller instanceof HTMLElement)) {
-          throw new Error('The active diagram tab has no scroll container.');
-        }
-        const tabContainer = tab.closest('.workspace-diagram-tab');
-        if (!(tabContainer instanceof HTMLElement)) {
-          throw new Error('The active diagram tab has no action container.');
-        }
-        const tabRect = tabContainer.getBoundingClientRect();
-        const scrollerRect = scroller.getBoundingClientRect();
-        return {
-          scrollerLeft: scrollerRect.left,
-          scrollerRight: scrollerRect.right,
-          tabLeft: tabRect.left,
-          tabRight: tabRect.right,
-        };
-      });
-      return geometry.tabLeft >= geometry.scrollerLeft - 1 && geometry.tabRight <= geometry.scrollerRight + 1;
-    }, { message: `${label} active diagram tab is clipped inside its overflow scroller.`, timeout: 5_000 }).toBe(true);
-  } catch (error) {
-    throw new Error(`${label} active tab or its actions remained clipped in the overflow scroller: ${JSON.stringify(geometry)}.`, { cause: error });
-  }
 }
 
 async function tapTarget(page: Page, target: Locator, label: string): Promise<void> {

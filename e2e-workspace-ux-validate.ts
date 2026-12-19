@@ -5939,6 +5939,20 @@ async function expectResponsiveControls(page: Page, label: string, diagramName: 
       message: `${label} trusted overlay click did not apply the selected border.`,
       timeout: 5_000,
     }).toBe('2px');
+    if (label === 'mobile-320') {
+      const handles = page.getByTestId('overlay-box-transform-controls').getByRole('button');
+      await expect(handles).toHaveCount(9);
+      for (const handle of await handles.all()) {
+        await assertTouchTarget(page, handle, `${label} ${await handle.getAttribute('aria-label')}`);
+      }
+      await object.press('Enter');
+      const editor = object.locator('textarea');
+      await expect(editor).toBeFocused();
+      await expect(handles).toHaveCount(0);
+      await assertHitTarget(page, editor, `${label} editable text center`);
+      await editor.press('Escape');
+      await expect(handles).toHaveCount(9);
+    }
     if (label === 'mobile-landscape') {
       const context = page.getByTestId('overlay-toolbar-context');
       const primary = page.getByTestId('overlay-toolbar-primary');

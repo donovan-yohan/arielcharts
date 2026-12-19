@@ -2876,17 +2876,17 @@ code {
 }
 
 .overlay-transform-handle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -4px; }
-.overlay-transform-handle.is-nw { cursor: nwse-resize; left: 0; top: 0; }
-.overlay-transform-handle.is-n { cursor: ns-resize; left: 50%; top: 0; }
-.overlay-transform-handle.is-ne { cursor: nesw-resize; left: 100%; top: 0; }
-.overlay-transform-handle.is-e { cursor: ew-resize; left: 100%; top: 50%; }
-.overlay-transform-handle.is-se { cursor: nwse-resize; left: 100%; top: 100%; }
-.overlay-transform-handle.is-s { cursor: ns-resize; left: 50%; top: 100%; }
-.overlay-transform-handle.is-sw { cursor: nesw-resize; left: 0; top: 100%; }
-.overlay-transform-handle.is-w { cursor: ew-resize; left: 0; top: 50%; }
+/* Keep the middle 44px clear even when zoom makes the box smaller than its handles. */
+.overlay-transform-handle:is(.is-nw, .is-w, .is-sw) { left: min(0px, 50% - 44px); }
+.overlay-transform-handle:is(.is-ne, .is-e, .is-se) { left: max(100%, 50% + 44px); }
+.overlay-transform-handle:is(.is-nw, .is-n, .is-ne) { top: min(0px, 50% - 44px); }
+.overlay-transform-handle:is(.is-sw, .is-s, .is-se) { top: max(100%, 50% + 44px); }
+.overlay-transform-handle:is(.is-n, .is-s) { cursor: ns-resize; left: 50%; }
+.overlay-transform-handle:is(.is-e, .is-w) { cursor: ew-resize; top: 50%; }
+.overlay-transform-handle:is(.is-ne, .is-sw) { cursor: nesw-resize; }
 
-.overlay-rotation-handle { cursor: grab; left: 50%; top: -28px; }
-.overlay-rotation-handle::before { background: var(--selection); content: ''; height: 18px; left: calc(50% - 1px); position: absolute; top: 26px; width: 2px; }
+.overlay-rotation-handle { cursor: grab; left: 50%; top: calc(min(0px, 50% - 44px) - 44px); }
+.overlay-rotation-handle::before { background: var(--selection); content: ''; height: 36px; left: calc(50% - 1px); pointer-events: none; position: absolute; top: 26px; width: 2px; }
 .overlay-line-endpoint { cursor: crosshair; }
 .overlay-transform-status { background: var(--control-surface); border: 1px solid var(--control-border); border-radius: 8px; color: var(--ink); font: 12px/1.2 var(--font-sans); left: 50%; padding: 6px 8px; pointer-events: none; position: absolute; top: 8px; transform: translateX(-50%); z-index: 5; }
 

@@ -1122,13 +1122,13 @@ export function OverlayCanvasLayer(props: OverlayCanvasLayerProps) {
           {object.orphaned ? <span> (orphaned)<span className="sr-only"> from Mermaid target</span></span> : null}
         </div>;
       })}
-      {props.onTransform && tool === 'select' && selected && selectedObjectIds.length === 1 && writable && !selectedLocked && BOX_TRANSFORM_KINDS.has(selected.kind) ? (() => {
+      {props.onTransform && tool === 'select' && selected && editingId !== selected.id && selectedObjectIds.length === 1 && writable && !selectedLocked && BOX_TRANSFORM_KINDS.has(selected.kind) ? (() => {
         const geometry = screenGeometryForRender(selected);
         return <div
           aria-label="Selected overlay transform controls"
           className="overlay-selection-overlay"
           data-testid="overlay-box-transform-controls"
-          style={{ height: Math.abs(geometry.height), left: Math.min(geometry.x, geometry.x + geometry.width), pointerEvents: editingId === selected.id ? 'none' : undefined, top: Math.min(geometry.y, geometry.y + geometry.height), transform: `rotate(${geometry.rotation}deg)`, width: Math.abs(geometry.width) }}
+          style={{ height: Math.abs(geometry.height), left: Math.min(geometry.x, geometry.x + geometry.width), top: Math.min(geometry.y, geometry.y + geometry.height), transform: `rotate(${geometry.rotation}deg)`, width: Math.abs(geometry.width) }}
         >
           {BOX_TRANSFORM_HANDLES.map((handle) => <button
             aria-label={`Resize overlay ${handle}`}

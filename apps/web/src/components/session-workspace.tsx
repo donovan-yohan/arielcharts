@@ -10,7 +10,6 @@ import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { Check, KeyRound, Share2 } from 'lucide-react';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
-import { WebsocketProvider } from 'y-websocket';
 import * as Y from 'yjs';
 import { DiagramCanvas, type CanvasCameraState } from './diagram-canvas';
 import { PresenterControls } from './presenter-controls';
@@ -142,7 +141,8 @@ import { collaborationOrigins, createSourceEditorUndoManager } from '../lib/coll
 import { CanvasHistoryCoordinator } from '../lib/canvas-history';
 import { DragLayoutCommitter, getDragLayoutTeardownOptions } from '../lib/drag-layout';
 import { getAcceptedGenericSourceLayoutPolicy, getSourceLayoutPolicy, pruneNodePositions, type SourceLayoutPolicy } from '../lib/source-layout-lifecycle';
-import { getServerHttpUrl, getWebsocketServerUrl } from '../lib/session';
+import { getServerHttpUrl } from '../lib/session';
+import { createSessionProvider } from '../lib/session-provider';
 import { listDiagramHistory, readCurrentDiagram, readDiagramRevision, restoreDiagramRevision } from '../lib/history-api';
 import { getMermaidRenderId } from '../lib/mermaid-render-id';
 import { mermaidSourceLanguage } from '../lib/mermaid-language';
@@ -1232,10 +1232,7 @@ export function SessionWorkspace({
     }
     localPersistenceRef.current = persistence;
     const stopLocalDurability = persistence ? observeLocalWorkspaceDurability(doc, persistence, setLocalSaveState) : () => {};
-    const provider = workspaceMode === 'online' ? new WebsocketProvider(getWebsocketServerUrl(), sessionId, doc, {
-      maxBackoffTime: 2_500,
-      resyncInterval: 10_000,
-    }) : null;
+    const provider = workspaceMode === 'online' ? createSessionProvider(sessionId, doc) : null;
     const awareness = (provider?.awareness ?? new LocalAwareness(doc.clientID)) as AwarenessLike;
     const diagramsMap = doc.getMap<Y.Map<unknown>>(DIAGRAMS_KEY);
     const diagramOrder = doc.getArray<string>(DIAGRAM_ORDER_KEY);

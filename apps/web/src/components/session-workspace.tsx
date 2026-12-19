@@ -4,7 +4,7 @@ import type { ActivityEvent, AwarenessState, CanvasAwarenessState, CanvasInkPrev
 import { APP_NAME, CHOOSER_STARTER_TEMPLATES, getStarterTemplate } from '@arielcharts/shared';
 import { basicSetup } from 'codemirror';
 import mermaid from 'mermaid';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
@@ -616,7 +616,6 @@ export function SessionWorkspace({
     diagramCameraSessionRef.current = { cameras: new Map<string, CanvasCameraState>(), sessionId };
   }
   const flyoutOriginRef = useRef<HTMLButtonElement | null>(null);
-  const pendingFlyoutReturnFocusRef = useRef<HTMLButtonElement | null>(null);
   const activityCloseRef = useRef<HTMLButtonElement | null>(null);
   const connectModalCloseRef = useRef<HTMLButtonElement | null>(null);
   const connectModalDialogRef = useRef<HTMLDivElement | null>(null);
@@ -1158,7 +1157,6 @@ export function SessionWorkspace({
   }, [activeDiagram, collaboration]);
 
   const closeFlyout = useCallback(() => {
-    pendingFlyoutReturnFocusRef.current = flyoutOriginRef.current;
     if (historyPreview !== null) {
       setAwaitingLivePreviewAfterHistory(true);
     }
@@ -2005,21 +2003,11 @@ export function SessionWorkspace({
     return () => { document.removeEventListener('keydown', handleKeyDown); };
   }, [closeFlyout, openFlyout]);
 
-  useEffect(() => {
-    if (openFlyout !== null) {
-      return;
-    }
-    const origin = pendingFlyoutReturnFocusRef.current;
-    if (!origin) {
-      return;
-    }
-    const frame = window.requestAnimationFrame(() => {
-      pendingFlyoutReturnFocusRef.current = null;
-      if (origin.isConnected) {
-        origin.focus({ preventScroll: true });
-      }
-    });
-    return () => { window.cancelAnimationFrame(frame); };
+  useLayoutEffect(() => {
+    if (openFlyout !== null) return;
+    const origin = flyoutOriginRef.current;
+    flyoutOriginRef.current = null;
+    if (origin?.isConnected) origin.focus({ preventScroll: true });
   }, [openFlyout]);
 
   useEffect(() => {

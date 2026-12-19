@@ -5930,20 +5930,11 @@ async function expectResponsiveControls(page: Page, label: string, diagramName: 
     // Text is disclosed in the annotate rail now, so the rail has to be closed
     // again before this scenario measures the collapsed toolbar.
     await collapseOverlaySecondaryRail(page);
-    await verifiedClick(page, page.getByRole('button', { name: 'Select tool', exact: true }), `${label} return to Select before choosing overlay`);
+    const selectTool = page.getByRole('button', { name: 'Select tool', exact: true });
+    await verifiedClick(page, selectTool, `${label} return to Select before choosing overlay`);
+    await expect(selectTool).toHaveAttribute('aria-pressed', 'true');
     const object = page.locator('[data-testid^="overlay-object-"]').last();
-    const exposedPoint = await object.evaluate((element) => {
-      const bounds = element.getBoundingClientRect();
-      for (let y = bounds.top + 4; y < bounds.bottom - 4; y += 4) {
-        for (let x = bounds.left + 4; x < bounds.right - 4; x += 4) {
-          const hit = document.elementFromPoint(x, y);
-          if (hit instanceof Node && element.contains(hit)) return { x, y };
-        }
-      }
-      return null;
-    });
-    assert(exposedPoint, `${label} overlay object has no exposed click point after closing controls.`);
-    await page.mouse.click(exposedPoint.x, exposedPoint.y);
+    await verifiedClick(page, object, `${label} select the created text at its exposed center`);
     await expect.poll(async () => object.evaluate((element) => getComputedStyle(element).borderTopWidth), {
       message: `${label} trusted overlay click did not apply the selected border.`,
       timeout: 5_000,
@@ -6192,18 +6183,23 @@ async function expectSelectedContextSemanticEditorLane(page: Page, label: string
     await closeFlyout(page, 'source');
     const pair = page.locator('[data-workspace-paired-panels][data-stacked="true"]');
     const action = pair.getByRole('button', { name: actionName, exact: true });
+    // Closing Source removes its DOM before the canvas measures the newly exposed space.
+    const camera = page.getByTestId('canvas-controls-toolbar');
+    await expect(camera).toBeVisible({ timeout: 5_000 });
     await action.focus();
     await scrollErControlIntoView(action);
     await expect.poll(async () => {
-      const [tools, editor, button, camera] = await Promise.all([
+      const [tools, editor, button, controls] = await Promise.all([
         page.locator('.overlay-icon-toolbar[data-tools-expanded="true"]').boundingBox(), pair.boundingBox(),
-        action.boundingBox(), page.getByTestId('canvas-controls-toolbar').boundingBox(),
+        action.boundingBox(), camera.boundingBox(),
       ]);
-      return !!tools && !!editor && !!button && !!camera && editor.y >= tools.y + tools.height
-        && button.y >= editor.y && button.y + button.height <= editor.y + editor.height
-        && editor.y + editor.height <= camera.y;
-    }, { message: `${width}×320 must expose the entire ${actionName} target between toolbars.` }).toBe(true);
+      const exposed = tools && editor && button && controls && editor.y >= tools.y + tools.height
+        && button.height >= 44 && button.width >= 44 && button.y >= editor.y && button.y + button.height <= editor.y + editor.height
+        && editor.y + editor.height <= controls.y;
+      return exposed ? 'exposed' : { width, actionName, tools, editor, button, controls };
+    }, { message: `${width}×320 must expose the entire ${actionName} target between toolbars.` }).toBe('exposed');
     await centerHitPoint(page, action, `${width}×320 ${actionName}`);
+    await expect(action).toBeFocused();
   }
   await page.setViewportSize(MOBILE_LANDSCAPE_VIEWPORT);
   await replaceSource(page, FLOWCHART_FIXTURE);

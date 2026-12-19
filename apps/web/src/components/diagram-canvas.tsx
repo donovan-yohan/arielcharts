@@ -4167,7 +4167,11 @@ export function DiagramCanvas({
               <ToolbarIconButton label="Simplify layout" onClick={simplifyLayout} shortcut="S"><RotateCcw size={18} /></ToolbarIconButton>
             ) : null}
             {canEditStructure && hasCanvasClipboard ? (
-              <ToolbarIconButton label="Paste copied nodes" onClick={pasteClipboard} shortcut="Mod+V"><ClipboardPaste size={18} /></ToolbarIconButton>
+              <ToolbarIconButton label="Paste copied nodes" shortcut="Mod+V" onClick={() => {
+                suppressCanvasRovingFocusRef.current = Date.now();
+                containerRef.current?.focus({ preventScroll: true });
+                pasteClipboard();
+              }}><ClipboardPaste size={18} /></ToolbarIconButton>
             ) : null}
             <ToolbarIconButton label="Keyboard shortcuts" shortcut="?" onClick={() => {
               shortcutsOriginRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : containerRef.current;
@@ -4306,6 +4310,7 @@ export function DiagramCanvas({
           <dialog
             aria-label="Add custom node"
             className="modal-dialog canvas-node-dialog"
+            data-canvas-pan-exclusion="true"
             ref={addNodeDialogRef}
             onClose={(event) => { event.currentTarget.querySelector('form')?.reset(); }}
             onKeyDown={(event) => { event.stopPropagation(); }}

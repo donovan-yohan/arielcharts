@@ -4827,6 +4827,11 @@ async function expectMermaidStatesAndToolbar(page: Page): Promise<void> {
   await ensureSourceFlyoutOpen(page);
   await expectCanvasCameraControlHitTargets(page, 'source-flyout canvas controls');
   const cancelled = await openCustomNodeDialog(page);
+  const cameraBeforeModalWheel = await waitForStableCanvasTransform(page, 'custom node dialog baseline');
+  await cancelled.hover({ position: { x: 8, y: 24 } });
+  await page.mouse.wheel(24, 36);
+  assert(await waitForStableCanvasTransform(page, 'custom node dialog wheel') === cameraBeforeModalWheel,
+    'Scrolling the custom node dialog moved the canvas behind it.');
   await cancelled.getByRole('textbox').fill('Not added');
   await page.keyboard.press('Escape');
   await expect(cancelled).toBeHidden();
@@ -4867,7 +4872,11 @@ async function expectMermaidStatesAndToolbar(page: Page): Promise<void> {
   await expect.poll(() => page.locator('.mermaid-flow-node').count(), {
     message: 'Clicking the visible Paste copied nodes control did not add its copied node.',
     timeout: 15_000,
-  }).toBeGreaterThan(nodesBeforePasteAction);
+  }).toBe(nodesBeforePasteAction + 1);
+  await pasteAction.press('Enter');
+  await expect(page.locator('.mermaid-flow-node')).toHaveCount(nodesBeforePasteAction + 2);
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(page.locator('.mermaid-flow-node'), 'Keyboard paste must still work after using the More toolbar.').toHaveCount(nodesBeforePasteAction + 3);
   const simplifyAction = await revealOverlaySecondaryAction(page, 'Simplify layout');
   await verifiedClick(page, simplifyAction, 'canvas controls Simplify layout');
   await simplifyAction.waitFor({ state: 'detached', timeout: 15_000 });
@@ -8813,6 +8822,7 @@ async function validateWorkspaceUx(): Promise<void> {
       if (slice === 'toolbar') {
         const { page: toolbarPage } = await browser.newPage(DESKTOP_VIEWPORT);
         await visitWorkspace(toolbarPage, baseUrl, sessionId, room.roomKey);
+        await expectMermaidStatesAndToolbar(toolbarPage);
         await replaceSource(toolbarPage, FLOWCHART_FIXTURE);
         await waitForCanvas(toolbarPage, 'flowchart');
         await closeFlyout(toolbarPage, 'source');

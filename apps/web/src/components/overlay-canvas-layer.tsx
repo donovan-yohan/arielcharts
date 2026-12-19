@@ -29,7 +29,6 @@ import {
   PenLine,
   Plus,
   RectangleHorizontal,
-  Redo2,
   RotateCw,
   SquareDashedMousePointer,
   SquarePlus,
@@ -40,7 +39,6 @@ import {
   SendToBack,
   Trash2,
   Unlock,
-  Undo2,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -76,6 +74,7 @@ export interface OverlayCanvasLayerProps {
   onAddShape?: (point: OverlayWorldPoint, kind: 'shape.rectangle' | 'shape.ellipse' | 'shape.diamond' | 'shape.line' | 'shape.arrow') => void;
   onAddConnector?: (startId: string, endId: string) => void;
   onAddMermaidNode?: () => void;
+  moreActions?: React.ReactNode;
   onAddFrame?: (point: OverlayWorldPoint, members: readonly string[]) => void;
   onAddLayer?: (name: string) => void;
   onUpdateLayer?: (id: string, patch: Partial<Omit<OverlayLayerRecord, 'id'>>) => void;
@@ -197,7 +196,7 @@ export function getPlatformModifierLabel(): '⌘' | 'Ctrl' {
   return typeof navigator !== 'undefined' && /Mac|iPhone|iPad/u.test(navigator.platform) ? '⌘' : 'Ctrl';
 }
 
-function ToolbarIconButton({ children, className, controls, disabled, expanded, label, onClick, pressed, shortcut, testId }: ToolbarIconButtonProps) {
+export function ToolbarIconButton({ children, className, controls, disabled, expanded, label, onClick, pressed, shortcut, testId }: ToolbarIconButtonProps) {
   return <WorkspaceButton aria-controls={controls} aria-expanded={expanded} aria-label={label} aria-pressed={pressed} className={`overlay-toolbar-button${className ? ` ${className}` : ''}`} data-testid={testId} disabled={disabled} onClick={onClick} title={getPlatformShortcutTitle(label, shortcut)} type="button">
     {children}
   </WorkspaceButton>;
@@ -1201,9 +1200,11 @@ export function OverlayCanvasLayer(props: OverlayCanvasLayerProps) {
           <div className="overlay-toolbar-primary-tools" data-testid="overlay-toolbar-primary-tools" {...directToolbarRailHandlers}>
             <ToolbarIconButton disabled={!writable} label="Select tool" onClick={() => onToolChange('select')} pressed={tool === 'select'} shortcut={getCanvasToolShortcutLabel('select')}><MousePointer2 size={18} /></ToolbarIconButton>
             <ToolbarIconButton disabled={!writable} label="Hand tool" onClick={() => onToolChange('hand')} pressed={tool === 'hand'} shortcut={getCanvasToolShortcutLabel('hand')}><Hand size={18} /></ToolbarIconButton>
-            <ToolbarDivider />
-            <ToolbarIconButton disabled={!writable || !canConnectMermaidNodes} label="Connect Mermaid nodes" onClick={() => onToolChange('connect')} pressed={canConnectMermaidNodes && tool === 'connect'} shortcut={getCanvasToolShortcutLabel('connect')}><SquareDashedMousePointer size={18} /></ToolbarIconButton>
-            <ToolbarIconButton disabled={!writable || !canConnectMermaidNodes || !props.onAddMermaidNode} label="Add flowchart node" onClick={() => props.onAddMermaidNode?.()} shortcut="N"><SquarePlus size={18} /></ToolbarIconButton>
+            {canConnectMermaidNodes ? <>
+              <ToolbarDivider />
+              <ToolbarIconButton disabled={!writable} label="Connect Mermaid nodes" onClick={() => onToolChange('connect')} pressed={tool === 'connect'} shortcut={getCanvasToolShortcutLabel('connect')}><SquareDashedMousePointer size={18} /></ToolbarIconButton>
+              <ToolbarIconButton disabled={!writable || !props.onAddMermaidNode} label="Add flowchart node" onClick={() => props.onAddMermaidNode?.()} shortcut="N"><SquarePlus size={18} /></ToolbarIconButton>
+            </> : null}
           </div>
           <ToolbarDivider />
           <ToolbarIconButton controls={secondaryToolsId} expanded={toolsExpanded} label={toolsExpanded ? 'Collapse more canvas tools' : 'More canvas tools'} onClick={() => setToolsExpanded((open) => !open)} pressed={toolsExpanded} testId="overlay-toolbar-more-toggle"><ChevronDown size={18} /></ToolbarIconButton>
@@ -1218,14 +1219,13 @@ export function OverlayCanvasLayer(props: OverlayCanvasLayerProps) {
             <ToolbarIconButton disabled={!writable} label="Line" onClick={() => onToolChange('line')} pressed={tool === 'line'} shortcut={getCanvasToolShortcutLabel('line')}><LineChart size={18} /></ToolbarIconButton>
             <ToolbarIconButton disabled={!writable} label="Arrow" onClick={() => onToolChange('arrow')} pressed={tool === 'arrow'} shortcut={getCanvasToolShortcutLabel('arrow')}><ArrowRight size={18} /></ToolbarIconButton>
           </div>
-          <div aria-label="Ink and history tools" className="overlay-toolbar-secondary-actions" onFocusCapture={handleToolbarFocus} onKeyDown={handleToolbarKeyDown} ref={secondaryToolbarRef} role="toolbar" {...directToolbarRailHandlers}>
+          <div aria-label="Ink and canvas actions" className="overlay-toolbar-secondary-actions" onFocusCapture={handleToolbarFocus} onKeyDown={handleToolbarKeyDown} ref={secondaryToolbarRef} role="toolbar" {...directToolbarRailHandlers}>
             <ToolbarIconButton disabled={!writable} label="Laser pointer" onClick={() => onToolChange(tool === 'laser' ? 'select' : 'laser')} pressed={tool === 'laser'} shortcut={getCanvasToolShortcutLabel('laser')}><Crosshair size={18} /></ToolbarIconButton>
             <ToolbarIconButton disabled={!writable} label="Pen" onClick={() => onToolChange(tool === 'pen' ? 'select' : 'pen')} pressed={tool === 'pen'} shortcut={getCanvasToolShortcutLabel('pen')}><PenLine size={18} /></ToolbarIconButton>
             <ToolbarIconButton disabled={!writable} label="Highlighter" onClick={() => onToolChange(tool === 'highlighter' ? 'select' : 'highlighter')} pressed={tool === 'highlighter'}><Highlighter size={18} /></ToolbarIconButton>
             <ToolbarIconButton disabled={!writable} label="Erase stroke" onClick={() => onToolChange(tool === 'eraser' ? 'select' : 'eraser')} pressed={tool === 'eraser'} shortcut={getCanvasToolShortcutLabel('eraser')}><Eraser size={18} /></ToolbarIconButton>
             <ToolbarDivider />
-            <ToolbarIconButton disabled={!writable} label="Undo canvas change" onClick={props.onUndo} shortcut="Mod+Z"><Undo2 size={18} /></ToolbarIconButton>
-            <ToolbarIconButton disabled={!writable} label="Redo canvas change" onClick={() => props.onRedo?.()} shortcut="Mod+Shift+Z"><Redo2 size={18} /></ToolbarIconButton>
+            {props.moreActions}
             <ToolbarIconButton controls={inspectorId} expanded={inspectorOpen} label="Objects and layers" onClick={() => setInspectorOpen((open) => !open)} pressed={inspectorOpen}><Layers3 size={18} /></ToolbarIconButton>
           </div>
         {selectedObjectIds.length > 0 && !inspectorOpen ? <div aria-label="Selected overlay actions" className="overlay-toolbar-context" data-testid="overlay-toolbar-context" onFocusCapture={handleToolbarFocus} onKeyDown={handleToolbarKeyDown} ref={contextToolbarRef} role="toolbar">

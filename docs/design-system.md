@@ -182,6 +182,10 @@ scope. Deleting narration does not authorize deleting useful facts or controls.
   is 32px. Narrow/coarse-pointer action targets are at least 44×44px. Canvas
   navigation may use compact 32px desktop icons, not 24px touch controls.
 - Keep the existing toolbar pill's 44px tool cells, 4px inset, and 12px radius.
+  Fit the closed pill to Select, Hand, applicable flowchart tools and More.
+  Add inserts a default node immediately; More holds custom labels and shapes,
+  drawing tools, layers, shortcuts and layout actions. Keep one canvas Undo/Redo
+  pair beside Zoom and Fit. Source editing retains its own history.
   Shared field/button radius is 6px; panel/popover 10–12px; mobile sheet top
   corners 16px. Avatars remain circular.
 - Inputs/selects/textareas use explicit semantic surface, border, text, font,

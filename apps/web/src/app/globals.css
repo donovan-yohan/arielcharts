@@ -2745,6 +2745,9 @@ code {
   width: 100%;
 }
 
+.overlay-icon-toolbar[data-tools-expanded='false'] { width: max-content; }
+.overlay-toolbar-secondary:not(.is-expanded) { contain: inline-size; }
+
 .overlay-toolbar-secondary.is-expanded {
   /* Content-driven: the annotate and ink rows plus whatever contextual rows
      are mounted. The cap reserves the 54px primary row above them so the lane
@@ -3240,7 +3243,7 @@ code {
   [data-testid='canvas-controls-toolbar'] {
     flex-wrap: nowrap;
     gap: 4px !important;
-    justify-content: flex-end;
+    justify-content: safe flex-end;
     overflow-x: auto;
     padding: 4px !important;
     scrollbar-width: thin;
@@ -3454,6 +3457,16 @@ code {
   border: 1px solid var(--control-border);
   border-radius: 12px;
 }
+
+.canvas-node-dialog {
+  color: var(--ink);
+  margin: auto;
+  padding: 16px;
+  pointer-events: auto;
+}
+.canvas-node-dialog::backdrop { background: var(--scrim); }
+.canvas-node-dialog form { display: grid; gap: 12px; }
+.canvas-node-dialog h2 { font-size: 1rem; margin: 0; }
 
 .modal-header {
   display: flex;

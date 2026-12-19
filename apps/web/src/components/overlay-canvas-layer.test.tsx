@@ -295,10 +295,8 @@ describe('OverlayCanvasLayer', () => {
     expect(connect.getAttribute('aria-pressed')).toBe('true');
     expect(addNode.disabled).toBe(false);
     await act(async () => root.render(<div onClick={onCanvasClick} onPointerDown={onCanvasPointerDown}><OverlayCanvasLayer {...callbacks} canConnectMermaidNodes={false} diagramId="main" readOnly={false} semanticAnchors={new Map()} sessionId="abc123de" tool="connect" transform={{ x: 0, y: 0, zoom: 1 }} scene={{ version: 1, diagram_id: 'main', objects: [] }} /></div>));
-    expect(connect.disabled).toBe(true);
-    expect(connect.getAttribute('aria-pressed')).toBe('false');
-    expect(addNode.disabled).toBe(true);
-    await act(async () => addNode.click());
+    expect(document.body.querySelector('[aria-label="Connect Mermaid nodes"]')).toBeNull();
+    expect(document.body.querySelector('[aria-label="Add flowchart node"]')).toBeNull();
     expect(onAddMermaidNode).toHaveBeenCalledTimes(1);
     await act(async () => root.unmount());
   });
@@ -376,9 +374,10 @@ describe('OverlayCanvasLayer', () => {
     for (const label of ['Text', 'Sticky note', 'Rectangle', 'Ellipse', 'Diamond', 'Line', 'Arrow']) {
       expect(annotate.querySelector(`[aria-label="${label}"]`)).not.toBeNull();
     }
-    for (const label of ['Pen', 'Highlighter', 'Erase stroke', 'Undo canvas change', 'Redo canvas change', 'Objects and layers']) {
+    for (const label of ['Pen', 'Highlighter', 'Erase stroke', 'Objects and layers']) {
       expect(document.body.querySelector(`[aria-label="${label}"]`)).not.toBeNull();
     }
+    expect(document.body.querySelector('[aria-label="Undo canvas change"], [aria-label="Redo canvas change"]')).toBeNull();
     const secondary = document.body.querySelector<HTMLElement>('[data-testid="overlay-toolbar-secondary"]')!;
     const secondaryActions = secondary.querySelector<HTMLElement>('.overlay-toolbar-secondary-actions')!;
     const layers = secondary.querySelector<HTMLButtonElement>('[aria-label="Objects and layers"]')!;

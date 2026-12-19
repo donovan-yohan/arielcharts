@@ -1691,8 +1691,8 @@ async function expectTemplateDiagramCreation(page: Page): Promise<void> {
   assert(flowchartTemplate && sequenceTemplate, 'Primary chooser catalog omitted its Flowchart or Sequence starter.');
   const flowchartName = await createDiagramFromTemplate(page, 'Flowchart');
   await waitForCanvas(page, 'flowchart');
-  assert(await page.locator('form[aria-label="Add Mermaid node"]').count() === 1,
-    'Service flowchart template did not expose structural controls.');
+  await expect(page.getByRole('button', { name: 'Add flowchart node', exact: true })).toBeEnabled();
+  await expect(page.getByRole('textbox', { name: 'New node label' })).toBeHidden();
   await renameActiveDiagram(page, 'Service API flow');
   await ensureSourceFlyoutOpen(page);
   const flowchartSource = await canonicalSource(page);
@@ -3692,7 +3692,7 @@ async function expectWardleySemanticEditor(
   await expect.poll(() => canvasTransform(page), { message: 'Wardley original-tab camera restoration', timeout: 15_000 }).toBe(transformBefore);
   assert(await page.locator('.react-flow__node').count() === 0, 'Wardley exposed React Flow structural controls.');
   for (const action of ['Connect Mermaid nodes', 'Add flowchart node'] as const) {
-    await expect(page.getByRole('button', { name: action, exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: action, exact: true })).toHaveCount(0);
   }
 }
 
@@ -3709,7 +3709,7 @@ async function assertAndClickBoardControl(
 async function assertCompactErrorToolbarAndRecovery(page: Page, banner: Locator, recovery: Locator, label: string): Promise<void> {
   const primary = page.getByTestId('overlay-toolbar-primary');
   const select = page.getByRole('button', { name: 'Select tool', exact: true });
-  await expect(primary.getByRole('button')).toHaveCount(5);
+  await expect(primary.getByRole('button')).toHaveCount(3);
   await expect(select).toBeVisible();
   await assertClosedOverlayToggleBesideError(page, banner, `${label} inline toolbar`);
   await assertBoardControl(page, recovery, `${label} recovery remains hit-testable`);
@@ -3718,8 +3718,8 @@ async function assertCompactErrorToolbarAndRecovery(page: Page, banner: Locator,
 async function assertNormalMobileOverlayToolbar(page: Page, label: string): Promise<void> {
   const primary = page.getByTestId('overlay-toolbar-primary');
   const directTools = page.getByTestId('overlay-toolbar-primary-tools');
-  await expect(primary.getByRole('button')).toHaveCount(5);
-  for (const action of OVERLAY_PRIMARY_ACTIONS) {
+  await expect(primary.getByRole('button')).toHaveCount(3);
+  for (const action of ['Select tool', 'Hand tool']) {
     await expect(primary.getByRole('button', { name: action, exact: true })).toBeVisible();
   }
   await expect(primary.getByTestId('overlay-toolbar-more-toggle')).toBeVisible();
@@ -3740,8 +3740,6 @@ async function assertNormalMobileOverlayToolbar(page: Page, label: string): Prom
   await expect(annotateTools).toBeVisible();
   const pinnedMore = primary.getByTestId('overlay-toolbar-more-toggle');
   await expect(pinnedMore).toHaveAttribute('aria-expanded', 'true');
-  // The Mermaid-first primary rail holds four tools, so the annotate row is the
-  // rail that still has to reach its last tool by touch on a phone.
   const lastAnnotateTool = annotateTools.getByRole('button', { name: 'Arrow', exact: true });
   const resetToFirstTool = await firstTool.evaluate(async (button) => {
     const toolbar = button.closest<HTMLElement>('[role="toolbar"]');
@@ -3948,7 +3946,7 @@ async function expectSourceFlyoutViewportSettlement(page: Page): Promise<void> {
   const beforeCamera = await renderedCanvasCameraTransform(page, 'source flyout viewport stress baseline');
   const canvas = page.getByTestId('diagram-canvas');
   const controls = page.getByTestId('canvas-controls-toolbar');
-  const addNode = page.getByRole('button', { name: 'Add node to Mermaid text', exact: true });
+  const addNode = page.getByRole('button', { name: 'Add flowchart node', exact: true });
 
   for (let iteration = 1; iteration <= 3; iteration += 1) {
     await ensureSourceFlyoutOpen(page);
@@ -4583,7 +4581,8 @@ async function expectShortcutsDialogKeyboardBehavior(page: Page): Promise<void> 
   await assertShortcutOrigin(overlayObject, 'Escape', 'Overlay-object Escape');
   await assertShortcutOrigin(overlayObject, 'Space', 'Overlay-object Close');
 
-  const trigger = page.getByRole('button', { name: 'Keyboard shortcuts', exact: true });
+  await ensureOverlaySecondaryRail(page);
+  const trigger = await revealOverlaySecondaryAction(page, 'Keyboard shortcuts');
   await verifiedClick(page, trigger, 'open visible keyboard shortcuts trigger');
   const triggerDialog = page.getByRole('dialog', { name: 'Canvas keyboard shortcuts', exact: true });
   await expect(triggerDialog).toBeVisible();
@@ -4593,6 +4592,7 @@ async function expectShortcutsDialogKeyboardBehavior(page: Page): Promise<void> 
   await expect.poll(() => trigger.evaluate((element) => document.activeElement === element), {
     message: 'Close-button activation did not restore focus to the visible keyboard shortcuts trigger.', timeout: 5_000,
   }).toBe(true);
+  await collapseOverlaySecondaryRail(page);
 
   const backdropDialog = await openFromCanvas();
   const backdrop = page.getByTestId('shortcuts-dialog-backdrop');
@@ -4731,7 +4731,7 @@ async function expectOverlaySceneFoundation(page: Page, diagramName: string): Pr
   await verifiedClick(page, page.getByRole('button', { name: 'Delete overlay', exact: true }), 'delete overlay object');
   await expect(objects).toHaveCount(1);
   await ensureOverlaySecondaryRail(page);
-  await verifiedClick(page, await revealOverlaySecondaryAction(page, 'Undo canvas change'), 'undo overlay delete');
+  await verifiedClick(page, page.getByRole('button', { name: 'Undo canvas change', exact: true }), 'undo overlay delete');
   await expect(objects).toHaveCount(2);
   await overlayInspector.scrollIntoViewIfNeeded();
   await verifiedClick(page, overlayInspector, 'reopen overlay inspector before palette selection');
@@ -4803,6 +4803,17 @@ async function expectOverlaySceneFoundation(page: Page, diagramName: string): Pr
   }
 }
 
+async function openCustomNodeDialog(page: Page): Promise<Locator> {
+  await ensureOverlaySecondaryRail(page);
+  const custom = await revealOverlaySecondaryAction(page, 'Add custom node');
+  await verifiedClick(page, custom, 'open custom node form');
+  const dialog = page.getByRole('dialog', { name: 'Add custom node', exact: true });
+  const label = dialog.getByRole('textbox', { name: 'New node label', exact: true });
+  await expect(label).toBeFocused();
+  await expect(label).toHaveValue('');
+  return dialog;
+}
+
 async function expectMermaidStatesAndToolbar(page: Page): Promise<void> {
   await replaceSource(page, FLOWCHART_FIXTURE);
   await waitForSource(page, FLOWCHART_FIXTURE);
@@ -4815,23 +4826,32 @@ async function expectMermaidStatesAndToolbar(page: Page): Promise<void> {
   await saveScreenshot(page, 'issue-14-light-canvas');
   await ensureSourceFlyoutOpen(page);
   await expectCanvasCameraControlHitTargets(page, 'source-flyout canvas controls');
-  const nodeLabel = page.getByRole('textbox', { name: 'New node label', exact: true });
-  await nodeLabel.fill('Toolbar node');
-  await verifiedClick(page, page.getByRole('button', { name: 'Add node to Mermaid text', exact: true }), 'add node toolbar');
+  const cancelled = await openCustomNodeDialog(page);
+  await cancelled.getByRole('textbox').fill('Not added');
+  await page.keyboard.press('Escape');
+  await expect(cancelled).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Add custom node' })).toBeFocused();
+  await waitForSource(page, FLOWCHART_FIXTURE);
+  const dialog = await openCustomNodeDialog(page);
+  await dialog.getByRole('textbox').fill('Toolbar node');
+  await dialog.getByRole('combobox').selectOption('diamond');
+  await verifiedClick(page, dialog.getByRole('button', { name: 'Add node', exact: true }), 'add custom node');
+  await expect(dialog).toBeHidden();
+  await collapseOverlaySecondaryRail(page);
   await page.waitForFunction(() => [...document.querySelectorAll('.cm-line')].some((line) => line.textContent?.includes('Toolbar node')), undefined, { timeout: 15_000 });
-  assert((await page.locator('.cm-content').textContent())?.includes('Toolbar node'), 'Add-node toolbar did not write Mermaid source.');
+  await expect(page.locator('.cm-content')).toContainText(/\{\s*"?Toolbar node"?\s*\}/u);
 
   const firstNode = page.locator('.mermaid-flow-node').first();
   await verifiedClick(page, firstNode, 'first diagram node');
   const nodeToolbar = page.getByTestId('canvas-node-toolbar');
   await nodeToolbar.waitFor({ state: 'visible', timeout: 15_000 });
-  for (const label of ['Edit label', 'Change shape', 'Delete selected nodes', 'Add node']) {
+  await expect(nodeToolbar.getByRole('button', { name: 'Add node', exact: true })).toHaveCount(0);
+  for (const label of ['Edit label', 'Change shape', 'Delete selected nodes']) {
     await assertHitTarget(page, nodeToolbar.getByRole('button', { name: label, exact: true }), `node toolbar ${label}`);
   }
   for (const [label, title] of [
     ['Edit label', 'Edit label (F2)'],
     ['Delete selected nodes', 'Delete selected nodes (Delete or Backspace)'],
-    ['Add node', 'Add node (N)'],
   ] as const) {
     const action = nodeToolbar.getByRole('button', { name: label, exact: true });
     assert(await action.getAttribute('title') === title, `${label} must retain its full shortcut in the tooltip.`);
@@ -4839,22 +4859,22 @@ async function expectMermaidStatesAndToolbar(page: Page): Promise<void> {
   const copyAction = nodeToolbar.getByRole('button', { name: 'Copy selected nodes', exact: true });
   assert(await copyAction.getAttribute('title') === 'Copy selected nodes (Ctrl/Cmd+C)', 'Copy must retain its full shortcut in the tooltip.');
   await verifiedClick(page, copyAction, 'node toolbar Copy selected nodes');
-  const pasteAction = page.getByRole('button', { name: 'Paste copied nodes', exact: true });
-  await pasteAction.waitFor({ state: 'visible', timeout: 15_000 });
-  assert(await pasteAction.getAttribute('title') === 'Paste copied nodes (Ctrl/Cmd+V)', 'Paste must retain its full shortcut in the tooltip.');
+  await ensureOverlaySecondaryRail(page);
+  const pasteAction = await revealOverlaySecondaryAction(page, 'Paste copied nodes');
+  await expect(pasteAction).toHaveAttribute('title', /^Paste copied nodes — (Ctrl|⌘)\+V$/u);
   const nodesBeforePasteAction = await page.locator('.mermaid-flow-node').count();
   await verifiedClick(page, pasteAction, 'canvas controls Paste copied nodes');
   await expect.poll(() => page.locator('.mermaid-flow-node').count(), {
     message: 'Clicking the visible Paste copied nodes control did not add its copied node.',
     timeout: 15_000,
   }).toBeGreaterThan(nodesBeforePasteAction);
-  const simplifyAction = page.getByRole('button', { name: 'Simplify layout', exact: true });
-  await simplifyAction.waitFor({ state: 'visible', timeout: 15_000 });
+  const simplifyAction = await revealOverlaySecondaryAction(page, 'Simplify layout');
   await verifiedClick(page, simplifyAction, 'canvas controls Simplify layout');
   await simplifyAction.waitFor({ state: 'detached', timeout: 15_000 });
+  await collapseOverlaySecondaryRail(page);
   await verifiedClick(page, firstNode, 'first diagram node after simplifying pasted layout');
   await nodeToolbar.waitFor({ state: 'visible', timeout: 15_000 });
-  await verifiedClick(page, nodeToolbar.getByRole('button', { name: 'Add node', exact: true }), 'node toolbar Add node');
+  await page.getByTestId('diagram-canvas').press('n');
   await page.waitForFunction(() => [...document.querySelectorAll('.cm-line')].some((line) => line.textContent?.includes('New Node')), undefined, { timeout: 15_000 });
   await verifiedClick(page, firstNode, 'first diagram node after add');
   await verifiedClick(page, nodeToolbar.getByRole('button', { name: 'Change shape', exact: true }), 'node toolbar Change shape');
@@ -5811,8 +5831,12 @@ async function expectResponsiveControls(page: Page, label: string, diagramName: 
       && collapsedSurfaces.painted.every((surface) => surface.width - collapsedSurfaces.row.width <= 3
         && surface.height - collapsedSurfaces.row.height <= 3),
     `${label} collapsed overlay pill paints beyond its primary row: ${JSON.stringify(collapsedSurfaces)}.`);
-    const actionNames = [...OVERLAY_PRIMARY_ACTIONS, ...OVERLAY_ANNOTATE_ACTIONS, 'Pen', 'Highlighter', 'Erase stroke', 'Undo canvas change', 'Redo canvas change'] as const;
+    const actionNames = [...OVERLAY_PRIMARY_ACTIONS, ...OVERLAY_ANNOTATE_ACTIONS, 'Pen', 'Highlighter', 'Erase stroke', 'Add custom node', 'Keyboard shortcuts'] as const;
     await ensureOverlaySecondaryRail(page);
+    for (const name of ['Undo canvas change', 'Redo canvas change']) {
+      await expect(page.getByRole('button', { name, exact: true })).toHaveCount(1);
+      await assertHitTarget(page, page.getByTestId('canvas-controls-toolbar').getByRole('button', { name, exact: true }), `${label} ${name}`);
+    }
     for (const actionName of actionNames) {
       const action = panel.getByRole('button', { name: actionName, exact: true });
       await action.scrollIntoViewIfNeeded();
@@ -5934,7 +5958,7 @@ async function expectResponsiveControls(page: Page, label: string, diagramName: 
         `${label} expanding the contextual rail did not grow the pill beside the primary row: ${JSON.stringify({ expandedPill, primaryAfterExpand })}.`);
       await expectSelectedContextSemanticEditorLane(page, label);
       await assertHitTarget(page, canvas, `${label} selected-context canvas center`);
-      await assertTouchTarget(page, page.getByRole('button', { name: 'Add node to Mermaid text', exact: true }),
+      await assertTouchTarget(page, page.getByRole('button', { name: 'Add flowchart node', exact: true }),
         `${label} selected-context flowchart add-node control`);
     } else {
       await ensureOverlaySecondaryRail(page);
@@ -6077,7 +6101,7 @@ async function expectResponsiveControls(page: Page, label: string, diagramName: 
       [templateTrigger, 'tab creation control'],
       [settingsTrigger, 'workspace settings trigger'],
       [sourceToggle, 'source toggle'],
-      [page.getByTestId('canvas-add-node-toolbar'), 'add-node toolbar'],
+      [page.getByRole('button', { name: 'Add flowchart node', exact: true }), 'quick Add'],
       [page.getByTestId('canvas-controls-toolbar'), 'canvas controls toolbar'],
     ] as const) {
       await assertContainedInViewport(page, target, `mobile-320 ${targetLabel}`);
@@ -6091,9 +6115,13 @@ async function expectResponsiveControls(page: Page, label: string, diagramName: 
     const beforeFit = await renderedCanvasTransform(page, 'mobile-320 fit verification');
     await verifiedClick(page, page.getByRole('button', { name: 'Fit diagram', exact: true }), 'mobile-320 Fit diagram');
     await page.waitForFunction((previous) => document.querySelector('.diagram-canvas-svg')?.parentElement?.getAttribute('style') !== previous, beforeFit, { timeout: 5_000 });
-    const mobileLabel = page.getByRole('textbox', { name: 'New node label', exact: true });
-    await mobileLabel.fill('Mobile toolbar node');
-    await verifiedClick(page, page.getByRole('button', { name: 'Add node to Mermaid text', exact: true }), 'mobile-320 add node');
+    const mobileDialog = await openCustomNodeDialog(page);
+    await mobileDialog.getByRole('textbox').fill('Mobile toolbar node');
+    const submit = mobileDialog.getByRole('button', { name: 'Add node', exact: true });
+    await assertTouchTarget(page, submit, 'mobile-320 Add node');
+    await verifiedClick(page, submit, 'mobile-320 add node');
+    await expect(mobileDialog).toBeHidden();
+    await collapseOverlaySecondaryRail(page);
     await ensureSourceFlyoutOpen(page);
     await page.waitForFunction(() => [...document.querySelectorAll('.cm-line')].some((line) => line.textContent?.includes('Mobile toolbar node')), undefined, { timeout: 15_000 });
     await closeFlyout(page, 'source');
@@ -6936,11 +6964,6 @@ async function assertPhoneViewportEvidence(page: Page, label: string, state: str
     `${label} ${state} screenshot was ${screenshot.width}x${screenshot.height}, expected ${configuredViewport.width}x${configuredViewport.height} at deviceScaleFactor 1.`);
 }
 
-// The Mermaid-first primary rail is the only place that keeps a control visible
-// and disabled: its structural tools stay in the strip on non-flowchart
-// diagrams. Every other visible control must remain operable.
-const PHONE_VISIBLE_DISABLED_TOOLS = new Set(['Add flowchart node', 'Connect Mermaid nodes']);
-
 async function assertVisiblePhoneActionTargets(page: Page, label: string, state: string): Promise<void> {
   const targets = page.locator('button, [role="tab"]');
   const viewport = page.viewportSize();
@@ -6996,17 +7019,7 @@ async function assertVisiblePhoneActionTargets(page: Page, label: string, state:
     if (centerResult.clippedByScrollContainer) continue;
     if (centerResult.occludedByActiveSurface) continue;
     assert(centerResult.targetHit, `${label} ${state} ${name} is visible and centered in the viewport, but its center is hit by ${centerResult.hitDescription}.`);
-    // An allowed disabled structural tool still has to be reachable and
-    // finger-sized; only its activation is withheld.
-    const withheldStructuralTool = PHONE_VISIBLE_DISABLED_TOOLS.has(name)
-      && !await target.isEnabled()
-      && await target.evaluate((element) => !!element.closest('[data-testid="overlay-toolbar-primary-tools"]'));
-    if (withheldStructuralTool) {
-      assert(box.width >= 44 && box.height >= 44,
-        `${label} ${state} disabled ${name} is ${box.width.toFixed(1)}x${box.height.toFixed(1)}px; phone action targets must be at least 44px.`);
-    } else {
-      await assertTouchTarget(page, target, `${label} ${state} ${name}`);
-    }
+    await assertTouchTarget(page, target, `${label} ${state} ${name}`);
     checked += 1;
   }
   assert(checked > 0, `${label} ${state} did not expose any visible action chrome.`);
@@ -7406,7 +7419,7 @@ async function expectTouchCanvasControls(
     await assertTouchTarget(page, page.getByRole('button', { name, exact: true }), `${label} ${renderer} ${name}`);
   }
   if (renderer === 'flowchart') {
-    const addNode = page.getByRole('button', { name: 'Add node to Mermaid text', exact: true });
+    const addNode = page.getByRole('button', { name: 'Add flowchart node', exact: true });
     await assertTouchTarget(page, addNode, `${label} flowchart add-node control`);
     await addNode.click({ trial: true, timeout: 15_000 });
   }

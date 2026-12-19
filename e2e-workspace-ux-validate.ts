@@ -4311,29 +4311,34 @@ async function expectFlowchartKeyboardEditing(page: Page): Promise<void> {
   await node.press('Shift+1');
   await expect.poll(() => renderedCanvasCameraTransform(page, 'Shift+1 on a flowchart node')).toBe(diagramFit);
 
-  await node.press('Enter');
-  await expect(label).toBeFocused();
-  await expect(label).toHaveValue('Browser');
-  await label.press('?');
-  await expect(label).toHaveValue('?');
-  await expect(page.getByRole('dialog', { name: 'Canvas keyboard shortcuts', exact: true })).toHaveCount(0);
-  await label.fill('Keyboard client');
-  await label.press('Enter');
-  await expect(node).toHaveText('Keyboard client');
-  await ensureSourceFlyoutOpen(page);
-  const edited = await canonicalSource(page);
-  expect(edited).toContain('Keyboard client');
   const undo = page.getByRole('button', { name: 'Undo canvas change', exact: true });
   const redo = page.getByRole('button', { name: 'Redo canvas change', exact: true });
-  await undo.press('Enter');
-  await waitForSource(page, FLOWCHART_FIXTURE);
-  await expect(node).toHaveText('Browser');
-  await redo.press('Space');
-  await waitForSource(page, edited);
-  await expect(node).toHaveText('Keyboard client');
-  await undo.press('Enter');
-  await waitForSource(page, FLOWCHART_FIXTURE);
-  await expect(node).toHaveText('Browser');
+  for (const sourceOpen of [false, true]) {
+    if (sourceOpen) await verifiedClick(page, node, 'select Browser with Source open');
+    await node.press('Enter');
+    await expect(label).toBeFocused();
+    await expect(label).toHaveValue('Browser');
+    await label.press('?');
+    await expect(label).toHaveValue('?');
+    await expect(page.getByRole('dialog', { name: 'Canvas keyboard shortcuts', exact: true })).toHaveCount(0);
+    const name = sourceOpen ? 'Source-visible client' : 'Keyboard client';
+    await label.fill(name);
+    await expect(page.getByTestId('source-flyout')).toHaveCount(sourceOpen ? 1 : 0);
+    await label.press('Enter');
+    await expect(node).toHaveText(name);
+    if (!sourceOpen) await ensureSourceFlyoutOpen(page);
+    const edited = await canonicalSource(page);
+    expect(edited).toContain(name);
+    await undo.press('Enter');
+    await waitForSource(page, FLOWCHART_FIXTURE);
+    await expect(node).toHaveText('Browser');
+    await redo.press('Space');
+    await waitForSource(page, edited);
+    await expect(node).toHaveText(name);
+    await undo.press('Enter');
+    await waitForSource(page, FLOWCHART_FIXTURE);
+    await expect(node).toHaveText('Browser');
+  }
 
   await verifiedClick(page, node, 'select source node for cancelled connection');
   await node.press('c');

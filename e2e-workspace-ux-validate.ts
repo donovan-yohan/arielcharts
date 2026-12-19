@@ -4279,10 +4279,18 @@ async function expectToolbarConnectSelectionBoundary(page: Page): Promise<void> 
   await ensureOverlaySecondaryRail(page);
   await expect(node).toHaveClass(/(?:^|\s)selected(?:\s|$)/u);
 
-  await verifiedClick(page, page.getByRole('button', { name: 'Connect Mermaid nodes', exact: true }), 'activate unified Connect with selected React Flow node');
+  const connect = page.getByRole('button', { name: 'Connect Mermaid nodes', exact: true });
+  const canvas = page.getByTestId('diagram-canvas');
+  await verifiedClick(page, connect, 'activate unified Connect with selected React Flow node');
   await expect(node).toHaveClass(/(?:^|\s)selected(?:\s|$)/u);
   await page.getByText('click target node [esc cancel]', { exact: true }).waitFor({ state: 'visible', timeout: 15_000 });
-  await page.getByTestId('diagram-canvas').press('Escape');
+  await canvas.press('Escape');
+  await expect(connect).toHaveAttribute('aria-pressed', 'false');
+  await canvas.press('c');
+  await expect(connect).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('click target node [esc cancel]', { exact: true })).toBeVisible();
+  await canvas.press('Escape');
+  await expect(connect).toHaveAttribute('aria-pressed', 'false');
 }
 
 async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<void> {

@@ -7,7 +7,7 @@ import { getCanvasEdgeMarker } from '../lib/mermaid-presentation';
 import { getConnectModeSourceId } from '../lib/diagram-connect-state';
 import type { CanvasContextMenuActions, CanvasContextMenuCapabilities, CanvasContextMenuHit, CanvasContextMenuTarget } from './diagram-canvas';
 import type { CanvasContextMenuEntry } from './canvas-context-menu';
-import { areMermaidPresentationsEqual, areSvgHitMapsEqual, buildCanvasContextMenuEntries, CANVAS_PAN_EXCLUSION_SELECTOR, getCanvasContextMenuLabel, resolveCanvasContextMenuTarget, getCanvasHistoryShortcut, getCanonicalSelectionAttribute, getControlledConnectSessionTransition, getFlowEdgePresentation, getFlowSelectionChange, getGraphMembershipKey, getMeasuredSemanticPanelPlacement, getNodeClickSelection, getPacketFieldControlLabel, getPacketFieldFormKey, getRendererInteractionMode, getSankeyLinkControlLabel, getSemanticControlsSafeBottom, isSameNodeSelection, pruneInactivePersistentDrafts, shouldEnableCanvasMarquee, shouldHandleCanvasShortcut, shouldHandleCanvasSingleKeyShortcut, shouldHandleGlobalCanvasRenameShortcut, shouldRejectCanvasShortcut, shouldRestoreCanvasFocusAfterPaste, syncCanvasToolbarSafeLane } from './diagram-canvas';
+import { areMermaidPresentationsEqual, areSvgHitMapsEqual, buildCanvasContextMenuEntries, CANVAS_PAN_EXCLUSION_SELECTOR, getCanvasContextMenuLabel, resolveCanvasContextMenuTarget, getCanvasHistoryShortcut, getCanonicalSelectionAttribute, getControlledConnectSessionTransition, getFlowEdgePresentation, getFlowSelectionChange, getGraphMembershipKey, getMeasuredSemanticPanelPlacement, getNodeClickSelection, getPacketFieldControlLabel, getPacketFieldFormKey, getSankeyLinkControlLabel, getSemanticControlsSafeBottom, isSameNodeSelection, pruneInactivePersistentDrafts, shouldEnableCanvasMarquee, shouldHandleCanvasShortcut, shouldHandleCanvasSingleKeyShortcut, shouldHandleGlobalCanvasRenameShortcut, shouldRejectCanvasShortcut, shouldRestoreCanvasFocusAfterPaste, syncCanvasToolbarSafeLane } from './diagram-canvas';
 import { getDirtyDraftFields, reconcileCanonicalDraft } from '../lib/canonical-draft';
 
 const canvasSource = readFileSync(new URL('./diagram-canvas.tsx', import.meta.url), 'utf8');
@@ -578,18 +578,9 @@ describe('canvas wheel ownership', () => {
 
   it('keeps the focus ring available for keyboard navigation but hides it while a Space drag pans', () => {
     const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
-    expect(canvasSource).toMatch(/data-panning=\{spacePressed \|\| overlay\?\.tool === 'hand' \|\| isPanning \|\| undefined\}/u);
+    expect(canvasSource).toMatch(/data-panning=\{spacePressed \|\| handActive \|\| isPanning \|\| undefined\}/u);
     expect(css).toMatch(/\.diagram-canvas:focus-visible\s*\{[^}]*outline:/u);
     expect(css).toMatch(/\.diagram-canvas\[data-panning='true'\]:focus-visible\s*\{\s*outline:\s*none;/u);
-  });
-});
-
-describe('getRendererInteractionMode', () => {
-  it('leaves camera ownership separate while static previews clear connect mode', () => {
-    expect(getRendererInteractionMode('connect', false)).toBe('select');
-    expect(getRendererInteractionMode('connect', true)).toBe('connect');
-    expect(getRendererInteractionMode('select', false)).toBe('select');
-    expect(getRendererInteractionMode('laser', false)).toBe('laser');
   });
 });
 
@@ -600,11 +591,10 @@ describe('connect mode entry', () => {
     expect(getControlledConnectSessionTransition('connect', 'select', ['source'])).toEqual({ connectSourceId: null, resetPending: true });
   });
 
-  it('keeps direct node context free of duplicate mode controls while retaining its keyboard contract', () => {
+  it('keeps direct node context free of duplicate mode controls and only seeds a single selection', () => {
     expect(getConnectModeSourceId(['source'])).toBe('source');
     expect(getConnectModeSourceId(['source', 'target'])).toBeNull();
-    expect(canvasSource).toMatch(/const toggleConnectMode = useCallback\(\(\) => \{[^]*?getConnectModeSourceId\(selectionRef\.current\)/u);
-    expect(canvasSource).toMatch(/getCanvasToolShortcut\(event\.key[^]*?shortcutTool === 'connect'[^]*?setMode\('connect'\)/u);
+    expect(getControlledConnectSessionTransition('select', 'connect', ['source', 'target'])).toEqual({ connectSourceId: null, resetPending: true });
     expect(canvasSource).not.toMatch(/label="Connect nodes"/u);
     expect(canvasSource).not.toMatch(/label=\{mode === 'laser' \? 'Exit laser pointer' : 'Laser pointer'\}/u);
   });
@@ -757,7 +747,7 @@ describe('keyboard completion behavior', () => {
     expect(canvasSource).toContain("event.code === 'Digit2'");
     expect(canvasSource).toContain('shortcutsDialogRef.current?.querySelector');
     expect(canvasSource).toContain('onFitSelection={(bounds)');
-    expect(canvasSource).toContain("overlay?.tool !== 'hand'");
+    expect(canvasSource).toContain('nodesDraggable={canEditStructure && !handActive}');
   });
 });
 
@@ -771,7 +761,7 @@ describe('bounded focus and Hand seams', () => {
   });
 
   it('keeps Hand from beginning a subgraph drag that can write node positions', () => {
-    expect(canvasSource).toMatch(/const handleSubgraphPointerDown[^]*?if \(!canEditStructure \|\| overlay\?\.tool === 'hand' \|\| spacePressed \|\| event\.button !== 0/u);
+    expect(canvasSource).toMatch(/const handleSubgraphPointerDown[^]*?if \(!canEditStructure \|\| handActive \|\| spacePressed \|\| event\.button !== 0/u);
   });
 
   it('uses product blank-canvas copy and keeps shortcuts out of the toolbar chrome', () => {
@@ -992,7 +982,7 @@ describe('canvas context menu wiring', () => {
 
   it('closes the open menu on the interactions that invalidate its anchor', () => {
     const closeDependencies = /useEffect\(\(\) => \{ setContextMenu\(null\); \}, \[([^\]]*)\]\)/u.exec(canvasSource)?.[1] ?? '';
-    for (const dependency of ['overlay?.tool', 'shortcutsOpen', 'viewport.panX', 'viewport.panY', 'viewport.zoom']) {
+    for (const dependency of ['canvasTool', 'shortcutsOpen', 'viewport.panX', 'viewport.panY', 'viewport.zoom']) {
       expect(closeDependencies, `the close effect ignores ${dependency}`).toContain(dependency);
     }
     expect(canvasSource).toMatch(/window\.addEventListener\('scroll', close/u);

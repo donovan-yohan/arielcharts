@@ -7,6 +7,7 @@ describe('canvas interaction state', () => {
   it('keeps browser-local tool intent coherent across Mermaid renderers', () => {
     expect(getMermaidCanvasTool('connect', true)).toBe('connect');
     expect(getMermaidCanvasTool('connect', false)).toBe('select');
+    expect(getMermaidCanvasTool('select', false)).toBe('select');
     expect(getMermaidCanvasTool('rectangle', true)).toBe('select');
     expect(getMermaidCanvasTool('laser', false)).toBe('laser');
     expect(coerceCanvasToolForRenderer('connect', true)).toBe('connect');

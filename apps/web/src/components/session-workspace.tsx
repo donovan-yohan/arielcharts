@@ -167,7 +167,7 @@ import {
 } from '../lib/canvas-presence';
 import { LaserPresencePublisher } from '../lib/laser-presence-publisher';
 import { getSafeSessionStorage, readLaserSequenceHighWater, writeLaserSequenceHighWater } from '../lib/laser-sequence-storage';
-import { coerceCanvasToolForRenderer, getMermaidCanvasTool, shouldClearCanvasSelectionForPointerTarget, type CanvasTool } from '../lib/canvas-interaction-state';
+import { coerceCanvasToolForRenderer, shouldClearCanvasSelectionForPointerTarget, type CanvasTool } from '../lib/canvas-interaction-state';
 import { usePresenterFollow } from '../lib/use-presenter-follow';
 
 const DIAGRAMS_KEY = 'diagrams';
@@ -2680,7 +2680,7 @@ export function SessionWorkspace({
             emptyMessage={canvasGuidance.emptyMessage}
             emptyState={canvasGuidance.emptyState}
             graph={renderedPreview?.flowchartSnapshot ?? null}
-            interactionMode={getMermaidCanvasTool(canvasTool, isFlowchart)}
+            canvasTool={coerceCanvasToolForRenderer(canvasTool, isFlowchart)}
             isFlowchart={isFlowchart}
             mermaidSource={renderedMermaidText}
             isSequence={isSequence}
@@ -2775,8 +2775,6 @@ export function SessionWorkspace({
               onCommitComposition: overlayController.commitComposition,
               onAddStroke: overlayController.addStroke,
               onInkPreview: historyPreview === null ? handleInkPreviewChange : () => undefined,
-              tool: coerceCanvasToolForRenderer(canvasTool, isFlowchart),
-              onToolChange: handleCanvasToolChange,
               nextInkPreviewSequence,
               remoteInkPreviews: historyPreview === null ? remoteCanvasPresence.flatMap((presence) => presence.canvas.ink_preview ? [{ id: String(presence.client_id), color: presence.participant.color, preview: presence.canvas.ink_preview }] : []) : [],
               onboardingRequest: onboardingRequest?.diagramId === activeDiagramId ? onboardingRequest : null,
@@ -3196,7 +3194,6 @@ export function SessionWorkspace({
               const queue = mutationQueueRef.current;
               if (queue) runVisualSourceMutation(queue.groupNodes(ids, label));
             }}
-            onInteractionModeChange={handleCanvasToolChange}
             onCanvasToolChange={handleCanvasToolChange}
             onNodeDrag={handleNodeDrag}
             onNodeDragStart={handleNodeDragStart}

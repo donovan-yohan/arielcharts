@@ -1438,7 +1438,7 @@ code {
   outline-offset: -2px;
 }
 
-.diagram-canvas[data-panning='true']:focus-visible {
+.diagram-canvas[data-pan-dragging='true']:focus-visible {
   outline: none;
 }
 
@@ -3681,10 +3681,21 @@ code {
 .workspace-control-button.workspace-onboarding-close { min-height: 44px; min-width: 44px; padding: 0; }
 .workspace-onboarding-actions > .workspace-control-button { align-items: center; justify-content: flex-start; min-height: 44px; padding: 12px; text-align: left; }
 .workspace-onboarding-actions strong { font-size: 13px; }
-.workspace-shortcuts-dialog { padding: 20px; pointer-events: auto; }
+.workspace-shortcuts-backdrop {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+}
+.workspace-shortcuts-backdrop::backdrop { background: transparent; }
+.workspace-shortcuts-dialog { width: min(560px, calc(100vw - 2rem)); padding: 20px; pointer-events: auto; }
 .workspace-shortcuts-dialog h2 { font: 700 14px/1.35 var(--font-sans); }
-.workspace-shortcuts-dialog h3 { font-size: 14px; }
-.workspace-shortcuts-dialog p { font-size: 13px; line-height: 1.4; }
+.workspace-shortcuts-dialog h3 { margin: 14px 0 0; font-size: 14px; }
+.workspace-shortcuts-dialog p { margin: 4px 0 0; font-size: 13px; line-height: 1.4; text-wrap: pretty; }
 .workspace-control-button.canvas-toolbar-button { min-height: 32px; min-width: 32px; padding: 0; }
 .workspace-control-button.overlay-toolbar-button { border-color: transparent; min-height: 44px; min-width: 44px; padding: 0; }
 .overlay-toolbar-inspector[data-sheet='true'] { background: var(--surface-raised); border: 1px solid var(--control-border); border-radius: 12px; padding: 12px; }

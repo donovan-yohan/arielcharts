@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { describe, expect, it } from 'vitest';
-import { coerceCanvasToolForRenderer, getCanvasToolCursor, getCanvasToolShortcut, getCanvasToolShortcutLabel, getCanvasToolShortcutSummary, getMermaidCanvasTool, isOverlayPointerTool, shouldClearCanvasSelectionForPointerTarget } from './canvas-interaction-state';
+import { CANVAS_TOOL_SHORTCUTS, coerceCanvasToolForRenderer, getCanvasToolCursor, getCanvasToolShortcut, getCanvasToolShortcutLabel, getCanvasToolShortcutSummary, getMermaidCanvasTool, isOverlayPointerTool, shouldClearCanvasSelectionForPointerTarget } from './canvas-interaction-state';
 
 describe('canvas interaction state', () => {
   it('keeps browser-local tool intent coherent across Mermaid renderers', () => {
@@ -15,21 +15,29 @@ describe('canvas interaction state', () => {
   });
 
   it('resolves the canonical unmodified canvas tool map and rejects typing and modifiers', () => {
-    expect(Object.entries({ v: 'select', h: 'hand', t: 'text', p: 'pen', e: 'eraser', r: 'rectangle', o: 'ellipse', d: 'diamond', a: 'arrow', l: 'line', k: 'laser', c: 'connect' })).toEqual(
-      expect.arrayContaining([
-        ['v', 'select'], ['h', 'hand'], ['t', 'text'], ['p', 'pen'], ['e', 'eraser'], ['r', 'rectangle'], ['o', 'ellipse'], ['d', 'diamond'], ['a', 'arrow'], ['l', 'line'], ['k', 'laser'], ['c', 'connect'],
-      ]),
-    );
-    for (const [key, tool] of Object.entries({ v: 'select', h: 'hand', t: 'text', p: 'pen', e: 'eraser', r: 'rectangle', o: 'ellipse', d: 'diamond', a: 'arrow', l: 'line', k: 'laser', c: 'connect' })) {
+    const bindings = {
+      v: 'select', h: 'hand', k: 'laser', c: 'connect', t: 'text', p: 'pen',
+      e: 'eraser', r: 'rectangle', o: 'ellipse', d: 'diamond', a: 'arrow', l: 'line',
+    } as const;
+    expect(CANVAS_TOOL_SHORTCUTS).toEqual(bindings);
+    for (const [key, tool] of Object.entries(bindings)) {
       expect(getCanvasToolShortcut(key, false)).toBe(tool);
       expect(getCanvasToolShortcut(key.toUpperCase(), false)).toBe(tool);
+      expect(getCanvasToolShortcutLabel(tool)).toBe(key.toUpperCase());
+      expect(getCanvasToolShortcut(key, true)).toBeNull();
+      expect(getCanvasToolShortcut(key, false, true)).toBeNull();
     }
     expect(getCanvasToolShortcut('Escape', false)).toBe('select');
-    expect(getCanvasToolShortcut('v', true)).toBeNull();
-    expect(getCanvasToolShortcut('v', false, true)).toBeNull();
-    expect(getCanvasToolShortcutLabel('line')).toBe('L');
-    expect(getCanvasToolShortcutSummary(['connect'])).toContain('L Line');
-    expect(getCanvasToolShortcutSummary(['connect'])).not.toContain('C Connect');
+  });
+
+  it('separates canvas, flowchart and overlay bindings without inventing toolbar-only shortcuts', () => {
+    expect(getCanvasToolShortcutSummary('canvas').split(' · ').sort()).toEqual(['H Hand', 'K Laser', 'V Select']);
+    expect(getCanvasToolShortcutSummary('flowchart')).toBe('C Connect');
+    expect(getCanvasToolShortcutSummary('overlay').split(' · ').sort()).toEqual([
+      'A Arrow', 'D Diamond', 'E Eraser', 'L Line', 'O Ellipse', 'P Pen', 'R Rectangle', 'T Text',
+    ]);
+    expect(getCanvasToolShortcutLabel('sticky')).toBe('');
+    expect(getCanvasToolShortcutLabel('highlighter')).toBe('');
   });
 
   it('only places overlay pointer tools over the scene and gives each a cursor', () => {

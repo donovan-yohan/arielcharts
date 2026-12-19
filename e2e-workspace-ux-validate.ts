@@ -4299,6 +4299,63 @@ async function expectToolbarConnectSelectionBoundary(page: Page): Promise<void> 
   await expect(connect).toHaveAttribute('aria-pressed', 'false');
 }
 
+async function expectFlowchartKeyboardEditing(page: Page): Promise<void> {
+  await ensureSourceFlyoutOpen(page);
+  await waitForSource(page, FLOWCHART_FIXTURE);
+  await closeFlyout(page, 'source');
+  await triggerCanvasFit(page, 'keyboard Fit baseline');
+  const diagramFit = await waitForStableCanvasTransform(page, 'keyboard Fit baseline');
+  const node = page.locator('.react-flow__node[data-id="Browser"] .mermaid-flow-node');
+  const label = page.getByRole('textbox', { name: 'Node label', exact: true });
+  await node.press('Enter');
+  await expect(node).toHaveAttribute('aria-pressed', 'true');
+  await expect(label).toHaveCount(0);
+  await node.press('Shift+2');
+  const selectedFit = await waitForCameraChange(page, diagramFit, 'Shift+2 on a selected flowchart node');
+  expect(parseCameraTransform(selectedFit, 'selected node').zoom).toBeGreaterThan(parseCameraTransform(diagramFit, 'diagram').zoom);
+  await expect(node).toBeInViewport();
+  await node.press('Shift+1');
+  await expect.poll(() => renderedCanvasCameraTransform(page, 'Shift+1 on a flowchart node')).toBe(diagramFit);
+
+  await node.press('Enter');
+  await expect(label).toBeFocused();
+  await expect(label).toHaveValue('Browser');
+  await label.press('?');
+  await expect(label).toHaveValue('?');
+  await expect(page.getByRole('dialog', { name: 'Canvas keyboard shortcuts', exact: true })).toHaveCount(0);
+  await label.fill('Keyboard client');
+  await label.press('Enter');
+  await expect(node).toHaveText('Keyboard client');
+  await ensureSourceFlyoutOpen(page);
+  const edited = await canonicalSource(page);
+  expect(edited).toContain('Keyboard client');
+  const undo = page.getByRole('button', { name: 'Undo canvas change', exact: true });
+  const redo = page.getByRole('button', { name: 'Redo canvas change', exact: true });
+  await undo.press('Enter');
+  await waitForSource(page, FLOWCHART_FIXTURE);
+  await expect(node).toHaveText('Browser');
+  await redo.press('Space');
+  await waitForSource(page, edited);
+  await expect(node).toHaveText('Keyboard client');
+  await undo.press('Enter');
+  await waitForSource(page, FLOWCHART_FIXTURE);
+  await expect(node).toHaveText('Browser');
+
+  await verifiedClick(page, node, 'select source node for cancelled connection');
+  await node.press('c');
+  await expect(page.getByText('click target node [esc cancel]', { exact: true })).toBeVisible();
+  await page.locator('.react-flow__node[data-id="Service"] .mermaid-flow-node').press('Enter');
+  const edge = page.getByRole('textbox', { name: 'New edge label', exact: true });
+  await expect(edge).toBeFocused();
+  await edge.fill('Discard this edge');
+  await edge.press('Escape');
+  await expect(edge).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Select tool', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.react-flow__edge')).toHaveCount(3);
+  await waitForSource(page, FLOWCHART_FIXTURE);
+  await closeFlyout(page, 'source');
+}
+
 async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<void> {
   const node = page.locator('.react-flow__node').first();
   const nodeSurface = node.locator('.mermaid-flow-node').first();
@@ -4307,6 +4364,39 @@ async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<voi
   await page.mouse.click(blankPoint.x, blankPoint.y);
   await expect(node).not.toHaveClass(/(?:^|\s)selected(?:\s|$)/u);
   const hand = page.getByRole('button', { name: 'Hand tool', exact: true });
+  const canvas = page.getByTestId('diagram-canvas');
+  await canvas.focus();
+  await page.keyboard.press('h');
+  await expect(hand).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas).toBeFocused();
+  await expect(canvas).toHaveCSS('outline-style', 'solid');
+  await expect(canvas).toHaveCSS('outline-width', '2px');
+  await saveScreenshot(page, 'hand-keyboard-focus');
+  const beforePan = await waitForStableCanvasTransform(page, 'Hand before node drag');
+  const initialNodePosition = await node.evaluate((element) => element.style.transform);
+  await nodeSurface.hover();
+  await page.mouse.down();
+  try {
+    const box = await nodeSurface.boundingBox();
+    assert(box, 'Hand drag has no node bounds.');
+    await page.mouse.move(box.x + box.width / 2 + 36, box.y + box.height / 2 + 20, { steps: 4 });
+    await waitForCameraChange(page, beforePan, 'Hand drag on a node');
+    await page.keyboard.press('h');
+    await expect(canvas).toBeFocused();
+    expect(await canvas.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
+    await expect(canvas).toHaveCSS('outline-style', 'none');
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(canvas).toHaveCSS('outline-style', 'solid');
+  expect(await node.evaluate((element) => element.style.transform)).toBe(initialNodePosition);
+  await page.keyboard.press('v');
+  await page.keyboard.down('Space');
+  try {
+    await expect(canvas).toHaveCSS('outline-style', 'solid');
+  } finally {
+    await page.keyboard.up('Space');
+  }
   await verifiedClick(page, hand, 'activate Hand before flow-node click');
   await expect(hand).toHaveAttribute('aria-pressed', 'true');
   await verifiedClick(page, nodeSurface, 'click flow node while Hand is active');
@@ -4315,6 +4405,10 @@ async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<voi
 
   await replaceSource(page, HAND_SUBGRAPH_FIXTURE);
   await waitForCanvas(page, 'flowchart');
+  await collapseOverlaySecondaryRail(page);
+  await triggerCanvasFit(page, 'fit section for Hand gestures');
+  const zoomOut = page.getByRole('button', { name: 'Zoom out', exact: true });
+  await verifiedClick(page, zoomOut, 'expose section header below the primary toolbar');
   await verifiedClick(page, hand, 'reactivate Hand before subgraph-header gestures');
   await expect(hand).toHaveAttribute('aria-pressed', 'true');
   const header = page.getByTestId('canvas-subgraph-header-guarded');
@@ -4328,6 +4422,8 @@ async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<voi
     message: 'Hand double-click on a subgraph header changed Mermaid source.',
     timeout: 5_000,
   }).toBe(sourceBeforeHeaderGestures);
+  await verifiedClick(page, zoomOut, 'expose section header after double-click Fit');
+  await assertHitTarget(page, header, 'Hand section touch and drag target');
   const headerBox = await header.boundingBox();
   assert(headerBox, 'Hand subgraph-header touch test has no header bounds.');
   const touchSession = await page.context().newCDPSession(page);
@@ -4344,6 +4440,17 @@ async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<voi
     timeout: 5_000,
   }).toBe(sourceBeforeHeaderGestures);
   await saveScreenshot(page, 'arbitration2-hand-subgraph-header');
+  const positions = () => page.locator('.react-flow__node').evaluateAll((nodes) => nodes.map((element) => element.style.transform));
+  const beforeHeaderDrag = await positions();
+  const headerCamera = await waitForStableCanvasTransform(page, 'Hand before section drag');
+  await header.hover();
+  await page.mouse.down();
+  await page.mouse.move(headerBox.x + headerBox.width / 2 + 40, headerBox.y + headerBox.height / 2 + 24, { steps: 4 });
+  await page.mouse.up();
+  await waitForCameraChange(page, headerCamera, 'Hand drag on a section');
+  expect(await positions()).toEqual(beforeHeaderDrag);
+  await expect(section).toHaveAttribute('data-selected', 'false');
+  await ensureOverlaySecondaryRail(page);
   await verifiedClick(page, page.getByRole('button', { name: 'Select tool', exact: true }), 'leave Hand after flow-node click');
   await replaceSource(page, FLOWCHART_FIXTURE);
   await waitForCanvas(page, 'flowchart');
@@ -4530,10 +4637,23 @@ async function expectOverlayPointerKeyboardOwnership(page: Page): Promise<void> 
 
 async function expectShortcutsDialogKeyboardBehavior(page: Page): Promise<void> {
   const canvas = page.getByTestId('diagram-canvas');
+  await triggerCanvasFit(page, 'Mermaid bounds before adding a shortcut fixture');
+  const mermaidFit = await waitForStableCanvasTransform(page, 'Mermaid bounds before adding a shortcut fixture');
   await createOverlayAt(page, 'Rectangle', 3);
   await verifiedClick(page, page.getByRole('button', { name: 'Select tool', exact: true }), 'select shortcut-origin overlay fixture');
   const overlayObject = page.locator('[data-testid^="overlay-object-"]').last();
   await overlayObject.click();
+  await expect(overlayObject).toHaveAttribute('data-selected', 'true');
+  await overlayObject.press('Shift+2');
+  await waitForCameraChange(page, mermaidFit, 'Shift+2 on the focused overlay');
+  await expect(overlayObject).toBeInViewport();
+  await overlayObject.press('Shift+1');
+  await expect.poll(() => renderedCanvasCameraTransform(page, 'Shift+1 on an overlay')).toBe(mermaidFit);
+  await overlayObject.press('?');
+  const overlayDialog = page.getByRole('dialog', { name: 'Canvas keyboard shortcuts', exact: true });
+  await verifiedClick(page, overlayDialog.getByRole('button', { name: 'Close keyboard shortcuts', exact: true }), 'close help without clearing the overlay selection');
+  await expect(overlayDialog).toHaveCount(0);
+  await expect(overlayObject).toBeFocused();
   await expect(overlayObject).toHaveAttribute('data-selected', 'true');
   const openFromCanvas = async () => {
     const [blankPoint] = await allowedCanvasGesturePoints(page, 'shortcut-help canvas origin', 1, 0);
@@ -4555,6 +4675,30 @@ async function expectShortcutsDialogKeyboardBehavior(page: Page): Promise<void> 
   const keyboardDialog = await openFromCanvas();
   const close = keyboardDialog.getByRole('button', { name: 'Close keyboard shortcuts', exact: true });
   await expect(close).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(close).toBeFocused();
+  for (const background of [canvas, page.getByTestId('source-flyout-toggle'), page.getByTestId('overlay-toolbar-primary').locator('[aria-label="Hand tool"]')]) {
+    await background.evaluate((element) => element.focus());
+    await expect(close, 'The workspace behind shortcut help must be inert.').toBeFocused();
+  }
+  const camera = await waitForStableCanvasTransform(page, 'opening shortcut help');
+  await keyboardDialog.getByRole('heading', { name: 'Keyboard shortcuts', exact: true }).hover();
+  await page.mouse.wheel(0, 100);
+  await page.keyboard.press('h');
+  await expect(close).toBeFocused();
+  expect(await waitForStableCanvasTransform(page, 'scrolling shortcut help')).toBe(camera);
+  await saveScreenshot(page, 'keyboard-shortcuts');
+  const group = (name: string) => keyboardDialog.locator('section').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  for (const binding of ['V Select', 'H Hand', 'K Laser']) {
+    await expect(group('Canvas')).toContainText(binding);
+    await expect(group('Overlay')).not.toContainText(binding);
+  }
+  await expect(group('Canvas')).toContainText('Shift+1 Fit Mermaid diagram');
+  await expect(group('Canvas')).toContainText('Shift+2 Fit selection');
+  await expect(group('Flowchart')).toContainText('C Connect');
+  await expect(group('Overlay')).toContainText('More canvas tools: Sticky note and Highlighter');
   await expect(keyboardDialog).toContainText(/(?:Ctrl|⌘)\+A Select all visible unlocked overlays/u);
   await expect(keyboardDialog).toContainText(/(?:Ctrl|⌘)\+D Duplicate/u);
   await expect(keyboardDialog).toContainText(/Delete\/Backspace Delete · Arrow Nudge 1 · Shift\+Arrow Nudge 10/u);
@@ -4567,12 +4711,15 @@ async function expectShortcutsDialogKeyboardBehavior(page: Page): Promise<void> 
   await close.press('Space');
   await expect(keyboardDialog).toHaveCount(0);
   await pollCanvasContainsFocus(page, canvas, 'Space on focused Close did not close the keyboard dialog and restore canvas focus');
+  await expect(canvas).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Hand tool', exact: true })).toHaveAttribute('aria-pressed', 'false');
 
 
   const escapeDialog = await openFromCanvas();
   await page.keyboard.press('Escape');
   await expect(escapeDialog).toHaveCount(0);
   await pollCanvasContainsFocus(page, canvas, 'Escape did not restore keyboard shortcut focus to its canvas trigger');
+  await expect(canvas).toBeFocused();
 
 
   const assertShortcutOrigin = async (origin: Locator, closeWith: 'Escape' | 'Space', label: string): Promise<void> => {
@@ -4592,6 +4739,11 @@ async function expectShortcutsDialogKeyboardBehavior(page: Page): Promise<void> 
   const mermaidNode = page.locator('.mermaid-flow-node').first();
   await assertShortcutOrigin(mermaidNode, 'Escape', 'Mermaid-node Escape');
   await assertShortcutOrigin(mermaidNode, 'Space', 'Mermaid-node Close');
+  await assertShortcutOrigin(page.locator('.mermaid-flow-node').nth(1), 'Escape', 'Non-first Mermaid node');
+  const sourceToggle = page.getByTestId('source-flyout-toggle');
+  await sourceToggle.focus();
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(sourceToggle, 'A late focus restore must not override the next keyboard target.').toBeFocused();
   await assertShortcutOrigin(overlayObject, 'Escape', 'Overlay-object Escape');
   await assertShortcutOrigin(overlayObject, 'Space', 'Overlay-object Close');
 
@@ -4612,6 +4764,7 @@ async function expectShortcutsDialogKeyboardBehavior(page: Page): Promise<void> 
   const backdrop = page.getByTestId('shortcuts-dialog-backdrop');
   await backdrop.click({ position: { x: 2, y: 2 } });
   await expect(backdropDialog).toHaveCount(0);
+  await expect(canvas).toBeFocused();
   await overlayObject.focus();
   await overlayObject.press('Backspace');
   await expect(overlayObject).toHaveCount(0);
@@ -4638,6 +4791,15 @@ async function expectDesktopToolbarSafeLane(page: Page): Promise<void> {
     && Math.abs(primaryBefore.x - primaryAfter.x) <= 1 && Math.abs(primaryBefore.y - primaryAfter.y) <= 1
     && Math.abs(primaryBefore.width - primaryAfter.width) <= 1 && Math.abs(primaryBefore.height - primaryAfter.height) <= 1,
   `Toolbar did not contract to its primary lane without shifting primary bounds: ${JSON.stringify({ collapsedBounds, expandedBounds, primaryAfter, primaryBefore })}.`);
+
+  await canvas.press('?');
+  const sequenceHelp = page.getByRole('dialog', { name: 'Canvas keyboard shortcuts', exact: true });
+  await expect(sequenceHelp).toContainText('Shift+1 Fit Mermaid diagram');
+  await expect(sequenceHelp).toContainText('T Text');
+  await expect(sequenceHelp).not.toContainText(/Flowchart|C Connect|N Add node|Edit selected node/u);
+  await page.keyboard.press('Escape');
+  await expect(sequenceHelp).toHaveCount(0);
+  await expect(canvas).toBeFocused();
 }
 
 async function expectOverlaySceneFoundation(page: Page, diagramName: string): Promise<void> {
@@ -8305,6 +8467,40 @@ async function expectRevisionHistoryCollaboration(
     assert(JSON.stringify(peerBeforePreview) === JSON.stringify(await snapshotLocalWorkspace(peer, 'peer after history preview cancellation')),
       'Cancelling history preview changed peer local state.');
 
+    // Keyboard activation, unlike a pointer click outside the canvas, preserves the sole selection.
+    const browserNode = page.locator('.react-flow__node[data-id="Browser"] .mermaid-flow-node');
+    await browserNode.press('Enter');
+    await expect(browserNode).toHaveAttribute('aria-pressed', 'true');
+    expect(await canonicalSelectedNodeIds(page)).toEqual(['Browser']);
+    await historicalItem.getByRole('button', { name: 'Preview', exact: true }).press('Enter');
+    await expect(page.getByTestId('history-preview-notice')).toBeVisible();
+    await expect(page.locator('.react-flow__node[data-id="Prior"]')).toBeVisible();
+    await expect(browserNode).toHaveAttribute('aria-pressed', 'true');
+    const enter = await browserNode.evaluateHandle((node) => {
+      const receipt = { bubbled: false, prevented: false };
+      window.addEventListener('keydown', (event) => {
+        receipt.bubbled = event.target === node && event.key === 'Enter';
+        receipt.prevented = event.defaultPrevented;
+      }, { once: true });
+      return receipt;
+    });
+    await browserNode.press('Enter');
+    expect(await enter.jsonValue(), 'Read-only Enter must reach the host unclaimed.').toEqual({ bubbled: true, prevented: false });
+    await enter.dispose();
+    await expect(page.getByRole('textbox', { name: 'Node label', exact: true })).toHaveCount(0);
+    expect(await canonicalSelectedNodeIds(page)).toEqual(['Browser']);
+    await browserNode.press('?');
+    const help = page.getByRole('dialog', { name: 'Canvas keyboard shortcuts', exact: true });
+    await expect(help).toContainText('Read-only');
+    await expect(help).not.toContainText(/C Connect|Edit selected node|Duplicate|H Hand/u);
+    await page.keyboard.press('Escape');
+    await expect(help).toHaveCount(0);
+    await expect(browserNode).toBeFocused();
+    await expect(page.getByTestId('history-preview-notice')).toBeVisible();
+    await verifiedClick(page, page.getByRole('button', { name: 'Cancel preview', exact: true }), 'leave keyboard history preview');
+    await expect(page.locator('.react-flow__node[data-id="Current"]')).toBeVisible();
+    assert(snapshotsMatch(sharedBeforePreview, observer.snapshot(target.id)), 'Keyboard history preview wrote canonical Yjs state.');
+
     const historyBeforeRestore = await mcp.listDiagramHistory(sessionId, target.id);
     const restoredActivityCountBeforeRestore = observer.snapshot(target.id).activity
       .filter((event) => event.action === 'restored' && event.restoredFromRevisionId === historical.revision.id).length;
@@ -8898,6 +9094,7 @@ async function validateWorkspaceUx(): Promise<void> {
         await waitForCanvas(toolbarPage, 'flowchart');
         await closeFlyout(toolbarPage, 'source');
         await expectToolbarConnectSelectionBoundary(toolbarPage);
+        await expectFlowchartKeyboardEditing(toolbarPage);
         await expectHandToolDoesNotActivateFlowTargets(toolbarPage);
         await expectOverlayPointerKeyboardOwnership(toolbarPage);
         await expectShortcutsDialogKeyboardBehavior(toolbarPage);
@@ -8950,6 +9147,7 @@ async function validateWorkspaceUx(): Promise<void> {
         await closeFlyout(productionToolbarPage, 'source');
         console.log('E2E toolbar suite: connect selection boundary');
         await expectToolbarConnectSelectionBoundary(productionToolbarPage);
+        await expectFlowchartKeyboardEditing(productionToolbarPage);
         console.log('E2E toolbar suite: hand flow targets');
         await expectHandToolDoesNotActivateFlowTargets(productionToolbarPage);
         console.log('E2E toolbar suite: overlay pointer/keyboard ownership');

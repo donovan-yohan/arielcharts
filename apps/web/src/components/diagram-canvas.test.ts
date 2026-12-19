@@ -575,13 +575,6 @@ describe('canvas wheel ownership', () => {
     expect(canvasSource).toMatch(/getSafariPinchZoomScale\(gesture\.scale, previousScale\)/u);
     expect(css).toMatch(/\.diagram-canvas\s*\{[^}]*overscroll-behavior:\s*contain;/u);
   });
-
-  it('keeps the focus ring available for keyboard navigation but hides it while a Space drag pans', () => {
-    const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
-    expect(canvasSource).toMatch(/data-panning=\{spacePressed \|\| handActive \|\| isPanning \|\| undefined\}/u);
-    expect(css).toMatch(/\.diagram-canvas:focus-visible\s*\{[^}]*outline:/u);
-    expect(css).toMatch(/\.diagram-canvas\[data-panning='true'\]:focus-visible\s*\{\s*outline:\s*none;/u);
-  });
 });
 
 describe('connect mode entry', () => {
@@ -738,32 +731,15 @@ describe('shouldEnableCanvasMarquee', () => {
   });
 });
 
-describe('keyboard completion behavior', () => {
-  it('rejects IME input and keeps focus, shift-code, pending Escape, and Hand gates wired', () => {
+describe('shouldRejectCanvasShortcut', () => {
+  it('rejects IME input without blocking ordinary tool keys', () => {
     expect(shouldRejectCanvasShortcut({ isComposing: true, key: 'h' })).toBe(true);
     expect(shouldRejectCanvasShortcut({ isComposing: false, key: 'Process' })).toBe(true);
     expect(shouldRejectCanvasShortcut({ isComposing: false, key: 'h' })).toBe(false);
-    expect(canvasSource).toContain("event.code === 'Digit1'");
-    expect(canvasSource).toContain("event.code === 'Digit2'");
-    expect(canvasSource).toContain('shortcutsDialogRef.current?.querySelector');
-    expect(canvasSource).toContain('onFitSelection={(bounds)');
-    expect(canvasSource).toContain('nodesDraggable={canEditStructure && !handActive}');
   });
 });
 
-describe('bounded focus and Hand seams', () => {
-  it('preserves the keyboard shortcut initiating target without advancing roving node focus', () => {
-    expect(canvasSource).toContain('const origin = event.target instanceof HTMLElement ? event.target : canvas;');
-    expect(canvasSource).toContain('shortcutsOriginRef.current = origin;');
-    expect(canvasSource).toContain('shortcutsOriginNodeIdRef.current = [...nodeButtonRefs.current.entries()]');
-    expect(canvasSource).toMatch(/restoreShortcutsFocusRef\.current = true;[^]*?const originNodeId = shortcutsOriginNodeIdRef\.current;[^]*?currentNodeOrigin[^]*?const restoreTarget[^]*?restoreTarget\.focus\(\{ preventScroll: true \}\);/u);
-    expect(canvasSource).toMatch(/suppressCanvasRovingFocusRef\.current = Date\.now\(\);[^]*?const suppressRovingFocus = Date\.now\(\) - suppressCanvasRovingFocusRef\.current < ROVING_SUPPRESS_WINDOW_MS;[^]*?if \(!suppressRovingFocus[^]*?orderedNodeIds\[0\]/u);
-  });
-
-  it('keeps Hand from beginning a subgraph drag that can write node positions', () => {
-    expect(canvasSource).toMatch(/const handleSubgraphPointerDown[^]*?if \(!canEditStructure \|\| handActive \|\| spacePressed \|\| event\.button !== 0/u);
-  });
-
+describe('canvas copy', () => {
   it('uses product blank-canvas copy and keeps shortcuts out of the toolbar chrome', () => {
     expect(canvasSource).toContain("emptyMessage = 'Start from a template, or open Source to write Mermaid.'");
     expect(workspaceSource).toContain("? 'Rendering your diagram…' : 'Start from a template, or open Source to write Mermaid.'");

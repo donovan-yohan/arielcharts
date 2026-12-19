@@ -181,7 +181,7 @@ type ToolbarIconButtonProps = {
   expanded?: boolean;
   label: string;
   shortcut?: string;
-  onClick: () => void;
+  onClick: React.MouseEventHandler<HTMLButtonElement>;
   pressed?: boolean;
   testId?: string;
 };

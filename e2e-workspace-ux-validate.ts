@@ -2908,6 +2908,7 @@ function treemapForm(panel: Locator, path: readonly string[]): Locator {
 }
 
 type MermaidThemeEvidence = {
+  connected: boolean;
   fillColors: string[];
   geometryFingerprint: string;
   shapeCount: number;
@@ -2946,6 +2947,7 @@ async function mermaidThemeEvidence(root: Locator): Promise<MermaidThemeEvidence
         .filter((value) => Boolean(value) && value !== 'none' && value !== 'transparent' && value !== 'rgba(0, 0, 0, 0)'),
     )).sort();
     return {
+      connected: svg.isConnected,
       fillColors,
       geometryFingerprint: JSON.stringify({
         geometry,
@@ -2972,48 +2974,37 @@ async function expectThemeStableDiagramAndPanelGeometry(
 
   await selectThemePreference(page, 'light');
   await root.waitFor({ state: 'visible', timeout: 15_000 });
+  const palette = (sample: MermaidThemeEvidence) => JSON.stringify([sample.fillColors, sample.strokeColors, sample.textColors]);
+  const renderedDiagram = async (phase: string, accepts: (sample: MermaidThemeEvidence) => boolean) => {
+    // A render can replace the SVG between locator resolution and style sampling.
+    let accepted: MermaidThemeEvidence | undefined;
+    await expect.poll(async () => {
+      const sample = await mermaidThemeEvidence(root);
+      if (!sample.connected || !sample.shapeCount || !sample.geometryFingerprint || !sample.fillColors.length || !sample.textColors.length) {
+        return 'missing rendered geometry or palette';
+      }
+      if (!accepts(sample)) return palette(sample);
+      accepted = sample;
+      return 'ready';
+    }, { message: `${label} ${phase}`, timeout: 15_000 }).toBe('ready');
+    assert(accepted, `${label} missing ${phase} evidence.`);
+    return accepted;
+  };
+  const lightDiagram = await renderedDiagram('light palette', () => true);
   const lightPanel = await panelGeometry();
-  const lightDiagram = await mermaidThemeEvidence(root);
   assert(lightPanel.height > 0 && lightPanel.width > 0, `${label} had empty panel geometry: ${JSON.stringify(lightPanel)}.`);
-  assert(
-    lightDiagram.shapeCount > 0
-      && lightDiagram.geometryFingerprint.length > 0
-      && lightDiagram.fillColors.length > 0
-      && lightDiagram.textColors.length > 0,
-    `${label} lacked rendered light-theme geometry or palette evidence: ${JSON.stringify(lightDiagram)}.`,
-  );
   await saveScreenshot(page, `issue-55-${family}-light`);
 
   await selectThemePreference(page, 'dark');
-  await expect.poll(async () => {
-    const evidence = await mermaidThemeEvidence(root);
-    return JSON.stringify([evidence.fillColors, evidence.strokeColors, evidence.textColors]);
-  }, { message: `${label} dark palette transition`, timeout: 15_000 }).not.toBe(JSON.stringify([
-    lightDiagram.fillColors,
-    lightDiagram.strokeColors,
-    lightDiagram.textColors,
-  ]));
-  const darkPanel = await panelGeometry();
-  const darkDiagram = await mermaidThemeEvidence(root);
-  expect(darkPanel).toEqual(lightPanel);
+  const darkDiagram = await renderedDiagram('dark palette transition', (sample) => palette(sample) !== palette(lightDiagram));
+  expect(await panelGeometry()).toEqual(lightPanel);
   expect(darkDiagram.geometryFingerprint).toBe(lightDiagram.geometryFingerprint);
-  assert(
-    darkDiagram.shapeCount > 0 && darkDiagram.fillColors.length > 0 && darkDiagram.textColors.length > 0,
-    `${label} lacked rendered dark-theme geometry or palette evidence: ${JSON.stringify(darkDiagram)}.`,
-  );
   await saveScreenshot(page, `issue-55-${family}-dark`);
 
   await selectThemePreference(page, 'light');
-  await expect.poll(async () => {
-    const evidence = await mermaidThemeEvidence(root);
-    return JSON.stringify([evidence.fillColors, evidence.strokeColors, evidence.textColors]);
-  }, { message: `${label} light palette restoration`, timeout: 15_000 }).toBe(JSON.stringify([
-    lightDiagram.fillColors,
-    lightDiagram.strokeColors,
-    lightDiagram.textColors,
-  ]));
+  const restored = await renderedDiagram('light palette restoration', (sample) => palette(sample) === palette(lightDiagram));
   expect(await panelGeometry()).toEqual(lightPanel);
-  expect((await mermaidThemeEvidence(root)).geometryFingerprint).toBe(lightDiagram.geometryFingerprint);
+  expect(restored.geometryFingerprint).toBe(lightDiagram.geometryFingerprint);
 }
 
 async function writeMcpSourceAndAssertRemoteIsolation(
@@ -3408,6 +3399,7 @@ async function expectTreemapAndVennSemanticEditors(
     setC.getByRole("button", { name: "Save rename Venn set C", exact: true }),
     "Venn atomic set rename",
   );
+  await expect(venn.getByRole('form', { name: 'Venn set GammaSet', exact: true })).toBeVisible({ timeout: 15_000 });
   await expectThemeStableDiagramAndPanelGeometry(page, venn, 'venn', 'Venn semantic panel');
   await venn
     .getByLabel("New Venn overlap sets")
@@ -7656,39 +7648,31 @@ async function expectTouchCanvasControls(
     assert(layout.forms.every((form) => form.horizontallyContained),
       `${label} sequence forms escaped their scroll panel horizontally: ${JSON.stringify(layout)}.`);
     if (label === 'mobile-landscape') {
-      let safeLane: { controlsTop: number; editorBottom: number; editorTop: number; footerTop?: number; safeTop: number; scrollPaddingBottom: string; scrollPaddingTop: string } | null = null;
-      await expect.poll(async () => {
-        safeLane = await page.getByTestId('diagram-canvas').evaluate((canvas) => {
-        const style = getComputedStyle(canvas);
-        const safeTop = Number.parseFloat(style.getPropertyValue('--overlay-toolbar-safe-top'));
+      await expect.poll(() => page.getByTestId('diagram-canvas').evaluate((canvas) => {
+        const safeTop = Number.parseFloat(getComputedStyle(canvas).getPropertyValue('--overlay-toolbar-safe-top'));
         const editorElement = canvas.parentElement?.querySelector<HTMLElement>('[data-testid="sequence-editor-controls"]');
         const controls = canvas.querySelector<HTMLElement>('[data-testid="canvas-controls-toolbar"]');
         if (!editorElement || !controls || !Number.isFinite(safeTop) || safeTop <= 0) return null;
-        const canvasBounds = canvas.getBoundingClientRect();
-        const editorBounds = editorElement.getBoundingClientRect();
-        const controlsBounds = controls.getBoundingClientRect();
-        const footerBounds = document.querySelector<HTMLElement>('[data-testid="workspace-footer"]')?.getBoundingClientRect();
+        const bounds = editorElement.getBoundingClientRect();
+        const style = getComputedStyle(editorElement);
+        const footer = document.querySelector<HTMLElement>('[data-testid="workspace-footer"]');
         return {
-          controlsTop: controlsBounds.top,
-          editorBottom: editorBounds.bottom,
-          editorTop: editorBounds.top - canvasBounds.top,
-          footerTop: footerBounds?.top,
-          safeTop,
-          scrollPaddingBottom: getComputedStyle(editorElement).scrollPaddingBottom,
-          scrollPaddingTop: getComputedStyle(editorElement).scrollPaddingTop,
+          belowTools: bounds.top >= canvas.getBoundingClientRect().top + safeTop - 1,
+          aboveControls: bounds.bottom <= Math.min(controls.getBoundingClientRect().top,
+            footer?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY) - 1,
+          roomForAction: bounds.height >= 44,
+          compactPadding: style.paddingTop === style.getPropertyValue('--workspace-space-2').trim()
+            && style.paddingBottom === style.paddingTop,
+          scrollInsetBottom: Number.parseFloat(style.scrollPaddingBottom) > 0,
+          scrollInsetTop: Math.abs(Number.parseFloat(style.scrollPaddingTop) - safeTop) < 1,
         };
-        });
-        return safeLane;
-      }, {
-        message: `${label} sequence editor did not receive the measured overlay toolbar safe lane.`,
+      }), {
+        message: `${label} sequence editor did not reserve the measured toolbar lane.`,
         timeout: 5_000,
-      }).not.toBeNull();
-      assert(safeLane !== null
-        && safeLane.editorTop >= safeLane.safeTop - 1
-        && safeLane.editorBottom <= Math.min(safeLane.controlsTop, safeLane.footerTop ?? Number.POSITIVE_INFINITY) - 1
-        && Number.parseFloat(safeLane.scrollPaddingBottom) > 0
-        && Math.abs(Number.parseFloat(safeLane.scrollPaddingTop) - safeLane.safeTop) < 1,
-      `${label} sequence editor did not reserve the measured toolbar lane: ${JSON.stringify(safeLane)}.`);
+      }).toEqual({
+        belowTools: true, aboveControls: true, roomForAction: true,
+        compactPadding: true, scrollInsetBottom: true, scrollInsetTop: true,
+      });
       const beforeScroll = await editor.evaluate((element) => ({ clientHeight: element.clientHeight, scrollHeight: element.scrollHeight, scrollTop: element.scrollTop }));
       assert(beforeScroll.scrollHeight > beforeScroll.clientHeight,
         `${label} sequence editor did not expose overflow for lower controls: ${JSON.stringify(beforeScroll)}.`);

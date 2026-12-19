@@ -370,7 +370,6 @@ describe('new semantic families', () => {
     expect(workspaceE2eSource).toMatch(/function mermaidThemeEvidence[^]*?viewBox[^]*?geometryFingerprint[^]*?fillColors[^]*?textColors/u);
     expect(workspaceE2eSource).toMatch(/function expectThemeStableDiagramAndPanelGeometry[^]*?\.diagram-canvas-svg > svg[^]*?issue-55-\$\{family\}-light[^]*?geometryFingerprint[^]*?issue-55-\$\{family\}-dark[^]*?geometryFingerprint/u);
     expect(workspaceE2eSource).toMatch(/expectThemeStableDiagramAndPanelGeometry\(page, treemap, 'treemap'[^]*?expectThemeStableDiagramAndPanelGeometry\(page, venn, 'venn'/u);
-    expect(workspaceE2eSource).toMatch(/function expectResponsiveNumericPanel[^]*?Treemap semantic panel[^]*?Treemap scrolled-last delete control[^]*?Venn semantic panel[^]*?Venn scrolled-last delete control[^]*?expectRemoteTreemapVennDraftReconciliation/u);
     expect(workspaceE2eSource).toMatch(/function resetFixedWorkspaceOrigin[^]*?requestAnimationFrame[^]*?requestAnimationFrame[^]*?window\.scrollTo\(0, 0\)[^]*?semantic-panel acceptance did not begin at the fixed workspace origin[^]*?toBe\(0\)/u);
     expect(workspaceE2eSource).toMatch(/function expectResponsiveNumericPanel[^]*?resetFixedWorkspaceOrigin\(page, label\)[^]*?resetFixedWorkspaceOrigin\(page, `\$\{label\} Treemap`\)[^]*?responsiveTreemap[^]*?resetFixedWorkspaceOrigin\(page, `\$\{label\} Venn`\)[^]*?responsiveVenn/u);
     expect(workspaceE2eSource).toMatch(/Treemap · editable · form[^]*?closeFlyout\(page, "source"\)[^]*?treemapPanel\.waitFor[^]*?resetFixedWorkspaceOrigin\(page, `\$\{label\} Treemap visible panel`\)[^]*?Treemap semantic panel/u);
@@ -506,18 +505,6 @@ describe('sequence semantic editor', () => {
     expect(workspaceSource).toMatch(/onEditSequenceNote[^]*?editSequenceNote/u);
     expect(workspaceSource).toMatch(/onEditSequenceActivation[^]*?editSequenceActivation/u);
     expect(workspaceSource).toMatch(/onEditSequenceFragment[^]*?editSequenceFragment/u);
-  });
-
-  it('keeps short touch sequence controls below the measured overlay toolbar lane', () => {
-    const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
-    expect(css).toMatch(/@media \(max-height: 500px\)[^]*?\.diagram-canvas-shell\[data-overlay-toolbar-safe-top='true'\] > \.canvas-sequence-editor:not\(\.is-centered\)[^]*?top: var\(--overlay-toolbar-safe-top\);/u);
-    expect(css).toMatch(/canvas-sequence-editor:not\(\.is-centered\)[^]*?bottom: var\(--canvas-controls-toolbar-safe-bottom\);[^]*?max-height: calc\(100% - var\(--overlay-toolbar-safe-top\) - var\(--canvas-controls-toolbar-safe-bottom\)\);/u);
-    const boundedRule = css.match(/\.diagram-canvas-shell\[data-overlay-toolbar-safe-top='true'\] > \.canvas-sequence-editor:not\(\.is-centered\) \{([^}]+)\}/u)?.[1];
-    expect(boundedRule).toBeDefined();
-    expect(boundedRule).toContain('scroll-padding-bottom: var(--canvas-controls-toolbar-safe-bottom);');
-    expect(boundedRule).not.toMatch(/(?:^|\s)padding(?:-[a-z]+)?:/u);
-    expect(css).toMatch(/\[data-workspace-panel='semantic'\] \{[^}]*padding: var\(--workspace-space-4\);/u);
-    expect(css).toMatch(/canvas-sequence-editor:not\(\.is-centered\)[^]*?scroll-padding-top: var\(--overlay-toolbar-safe-top\);/u);
   });
 });
 

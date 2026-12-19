@@ -5499,8 +5499,9 @@ async function expectFlatChrome(page: Page): Promise<void> {
 }
 
 async function expectUnstyledNodesUseNeutralThemeColors(page: Page): Promise<void> {
-  await replaceSource(page, FLOWCHART_FIXTURE);
-  await waitForSource(page, FLOWCHART_FIXTURE);
+  const labeled = FLOWCHART_FIXTURE.replace('--> Gateway', '-->|Route| Gateway');
+  await replaceSource(page, labeled);
+  await waitForSource(page, labeled);
   await waitForCanvas(page, 'flowchart');
   await waitForFlowchartFixtureRender(page);
   await page.locator('.react-flow__edge-path').first().waitFor({ state: 'attached', timeout: 15_000 });
@@ -5553,10 +5554,13 @@ async function expectUnstyledNodesUseNeutralThemeColors(page: Page): Promise<voi
   };
   const light = await colors();
   assertExactColor(light.canvas, 'rgb(249, 249, 244)', 'Light canvas');
+  const labelSurface = page.locator('.diagram-reactflow-layer .react-flow__edge-textbg');
+  await expect(labelSurface).toHaveCSS('fill', 'rgb(228, 228, 221)');
   assertFallbacks('Light', light);
   await selectThemePreference(page, 'dark');
   const dark = await colors();
   assertExactColor(dark.canvas, 'rgb(0, 0, 0)', 'Dark canvas');
+  await expect(labelSurface).toHaveCSS('fill', dark.canvas);
   assertFallbacks('Dark', dark);
   assert(light.background !== dark.background && light.text !== dark.text, `Unstyled nodes did not adopt theme-neutral colors: light=${JSON.stringify(light)} dark=${JSON.stringify(dark)}.`);
   await selectThemePreference(page, 'light');
@@ -6136,6 +6140,27 @@ async function expectSelectedContextSemanticEditorLane(page: Page, label: string
   await expect(topInput).toHaveValue(`${initialTreemapValue}${treemapDraftSuffix}`);
   await topInput.fill(initialTreemapValue);
   await expect(topInput).toHaveValue(initialTreemapValue);
+  for (const [width, source, actionName] of [[568, BLOCK_DIAGRAM_FIXTURE, 'Add link'], [720, C4_DIAGRAM_FIXTURE, 'Add relationship']] as const) {
+    await page.setViewportSize({ width, height: 320 });
+    await replaceSource(page, source);
+    await waitForSource(page, source);
+    await closeFlyout(page, 'source');
+    const pair = page.locator('[data-workspace-paired-panels][data-stacked="true"]');
+    const action = pair.getByRole('button', { name: actionName, exact: true });
+    await action.focus();
+    await scrollErControlIntoView(action);
+    await expect.poll(async () => {
+      const [tools, editor, button, camera] = await Promise.all([
+        page.locator('.overlay-icon-toolbar[data-tools-expanded="true"]').boundingBox(), pair.boundingBox(),
+        action.boundingBox(), page.getByTestId('canvas-controls-toolbar').boundingBox(),
+      ]);
+      return !!tools && !!editor && !!button && !!camera && editor.y >= tools.y + tools.height
+        && button.y >= editor.y && button.y + button.height <= editor.y + editor.height
+        && editor.y + editor.height <= camera.y;
+    }, { message: `${width}×320 must expose the entire ${actionName} target between toolbars.` }).toBe(true);
+    await centerHitPoint(page, action, `${width}×320 ${actionName}`);
+  }
+  await page.setViewportSize(MOBILE_LANDSCAPE_VIEWPORT);
   await replaceSource(page, FLOWCHART_FIXTURE);
   await waitForSource(page, FLOWCHART_FIXTURE);
   await closeFlyout(page, 'source');

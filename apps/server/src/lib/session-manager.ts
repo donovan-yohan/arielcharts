@@ -1080,11 +1080,8 @@ export class SessionManager {
   }
 
   async getOrCreateSession(sessionId: string): Promise<SessionState> {
-    const existing = this.sessions.get(sessionId);
-    if (existing) {
-      existing.lastAccessedAt = Date.now();
-      return existing;
-    }
+    const existing = this.getLiveSession(sessionId);
+    if (existing) return existing;
 
     const loading = this.loadingSessions.get(sessionId);
     if (loading) {
@@ -1129,13 +1126,16 @@ export class SessionManager {
     return next;
   }
 
+  getLiveSession(sessionId: string): SessionState | undefined {
+    const existing = this.sessions.get(sessionId);
+    if (existing) existing.lastAccessedAt = Date.now();
+    return existing;
+  }
+
   /** Loads an existing persisted/live room without creating state as a side effect. */
   async requireSession(sessionId: string): Promise<SessionState> {
-    const existing = this.sessions.get(sessionId);
-    if (existing) {
-      existing.lastAccessedAt = Date.now();
-      return existing;
-    }
+    const existing = this.getLiveSession(sessionId);
+    if (existing) return existing;
     const loading = this.loadingSessions.get(sessionId);
     if (loading) return loading;
     const next = this.loadSession(sessionId, { allowCreate: false }).then((state) => {
@@ -1151,11 +1151,8 @@ export class SessionManager {
   }
 
   async readSession(sessionId: string): Promise<SessionSnapshot | null> {
-    const live = this.sessions.get(sessionId);
-    if (live) {
-      live.lastAccessedAt = Date.now();
-      return this.snapshot(live);
-    }
+    const live = this.getLiveSession(sessionId);
+    if (live) return this.snapshot(live);
 
     const persisted = await this.store.get(sessionId);
     if (!persisted) {
@@ -1251,9 +1248,8 @@ export class SessionManager {
   }
 
   async readDiagram(sessionId: string, diagramId: string): Promise<{ diagram: Diagram; participants: Participant[] }> {
-    const live = this.sessions.get(sessionId);
+    const live = this.getLiveSession(sessionId);
     if (live) {
-      live.lastAccessedAt = Date.now();
       return { diagram: readDiagram(live.doc, diagramId), participants: readCollaborators(live.doc, live.awareness) };
     }
     const snapshot = await this.readSession(sessionId);

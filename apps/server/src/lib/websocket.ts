@@ -280,9 +280,8 @@ export class SessionWebSocketServer {
       socket.on('close', () => {
         this.ingressBySocket.delete(socket);
         this.untrackPendingSocket(sessionId, socket);
-        void this.handleClose(socket, sessionId).catch((error) => {
-          console.error('WebSocket close handling failed:', error);
-        });
+        const session = this.manager.getLiveSession(sessionId);
+        if (session) this.unregisterSocket(session, socket);
       });
       socket.on('message', (message: RawData) => {
         void this.handleMessage(sessionId, message, socket).catch((error) => {
@@ -345,23 +344,19 @@ export class SessionWebSocketServer {
   }
 
   /** Rotation revokes already-upgraded peers; cookie checks alone only protect reconnects. */
-  async closeRoom(sessionId: string, accessVersion: number): Promise<void> {
+  closeRoom(sessionId: string, accessVersion: number): void {
     this.minimumAccessVersions.set(sessionId, Math.max(
       this.minimumAccessVersions.get(sessionId) ?? 0,
       accessVersion,
     ));
-    for (const socket of [...(this.pendingSockets.get(sessionId) ?? [])]) {
-      socket.terminate();
-    }
-
-    let session: SessionState;
-    try {
-      session = await this.manager.requireSession(sessionId);
-    } catch {
-      return;
-    }
-    for (const socket of [...session.sockets]) {
-      socket.terminate();
+    const session = this.manager.getLiveSession(sessionId);
+    const peers = new Set(this.pendingSockets.get(sessionId));
+    session?.sockets.forEach((socket) => peers.add(socket));
+    // Stop ingress and fan-out for every peer before releasing any awareness.
+    // A bare TCP reset can leave an idle client behind a proxy looking connected.
+    for (const socket of peers) socket.close(1008, 'Room key rotated');
+    if (session) {
+      for (const socket of peers) this.unregisterSocket(session, socket);
     }
   }
 
@@ -385,9 +380,8 @@ export class SessionWebSocketServer {
     }
   }
 
-  private async handleClose(socket: WebSocket, sessionId: string): Promise<void> {
-    const session = await this.manager.requireSession(sessionId);
-    session.sockets.delete(socket);
+  private unregisterSocket(session: SessionState, socket: WebSocket): void {
+    if (!session.sockets.delete(socket)) return;
     const clientIds = session.socketClientIds.get(socket);
     session.socketClientIds.delete(socket);
     if (clientIds && clientIds.size > 0) {
@@ -407,6 +401,7 @@ export class SessionWebSocketServer {
   }
 
   private async handleMessage(sessionId: string, message: RawData, sender: WebSocket): Promise<void> {
+    if (sender.readyState !== WebSocket.OPEN) return;
     const buffer = toUint8Array(message);
     if (buffer.length === 0) {
       return;

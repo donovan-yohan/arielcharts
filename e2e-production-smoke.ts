@@ -3,7 +3,7 @@ import { launchBrowserHarness } from './e2e/support/browser.ts';
 import { WebSocket as NodeWebSocket } from 'ws';
 import { assert } from './e2e/support/assert.ts';
 import { ModernMcpClient, postModernMcp } from './e2e/support/mcp.ts';
-import { createRoom, rotateRoomAccess, type RoomAccess } from './e2e/support/room-access.ts';
+import { createRoom, getRoomAccess, rotateRoomAccess, type RoomAccess } from './e2e/support/room-access.ts';
 import { ensureSourceFlyoutOpen, replaceSource, visitWorkspace } from './e2e/support/workspace.ts';
 
 const PRODUCTION_BASE_URL = 'https://arielcharts.donovanyohan.com';
@@ -69,21 +69,27 @@ async function fetchAuthorizedJson(
   return response.json();
 }
 
+type SmokeSocket = {
+  closed: Promise<number>;
+  isOpen: () => boolean;
+  terminate: () => void;
+};
+
 async function openAuthorizedWebSocket(
   serverUrl: string,
   origin: string,
   sessionId: string,
   cookie: string,
-): Promise<{ closed: Promise<void>; terminate: () => void }> {
+): Promise<SmokeSocket> {
   const url = new URL(`/ws/${encodeURIComponent(sessionId)}`, serverUrl);
   url.protocol = 'wss:';
   const socket = new NodeWebSocket(url, { headers: { cookie, origin } });
-  const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+  const closed = new Promise<number>((resolve) => socket.once('close', resolve));
   try {
     await new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => {
         socket.terminate();
-        reject(new Error(`Authorized WebSocket did not open: ${url}`));
+        reject(new Error('Authorized WebSocket did not open.'));
       }, 10_000);
       socket.once('open', () => {
         clearTimeout(timeout);
@@ -98,7 +104,7 @@ async function openAuthorizedWebSocket(
     socket.terminate();
     throw error;
   }
-  return { closed, terminate: () => socket.terminate() };
+  return { closed, isOpen: () => socket.readyState === NodeWebSocket.OPEN, terminate: () => socket.terminate() };
 }
 
 async function expectRejectedWebSocket(serverUrl: string, origin: string, sessionId: string, cookie: string): Promise<void> {
@@ -108,12 +114,12 @@ async function expectRejectedWebSocket(serverUrl: string, origin: string, sessio
     const socket = new NodeWebSocket(url, { headers: { cookie, origin } });
     const timeout = setTimeout(() => {
       socket.terminate();
-      reject(new Error(`Revoked WebSocket remained open: ${url}`));
+      reject(new Error('Revoked WebSocket remained open.'));
     }, 10_000);
     socket.once('open', () => {
       clearTimeout(timeout);
       socket.terminate();
-      reject(new Error(`Revoked WebSocket unexpectedly opened: ${url}`));
+      reject(new Error('Revoked WebSocket unexpectedly opened.'));
     });
     socket.once('close', () => {
       clearTimeout(timeout);
@@ -123,11 +129,18 @@ async function expectRejectedWebSocket(serverUrl: string, origin: string, sessio
   });
 }
 
-async function waitForClosed(closed: Promise<void>, label: string): Promise<void> {
-  await Promise.race([
-    closed,
-    new Promise<void>((_, reject) => setTimeout(() => reject(new Error(`${label} was not revoked within 10 seconds.`)), 10_000)),
-  ]);
+async function waitForClosed(closed: Promise<number>, label: string): Promise<number> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      closed,
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error(`${label} did not close within 10 seconds.`)), 10_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function run(): Promise<void> {
@@ -135,8 +148,8 @@ async function run(): Promise<void> {
   const origin = endpoints.baseUrl;
   const browser = await launchBrowserHarness();
   const { context, page } = await browser.newPage();
-  let initialSocket: { closed: Promise<void>; terminate: () => void } | undefined;
-  let reconnectedSocket: { closed: Promise<void>; terminate: () => void } | undefined;
+  let initialSocket: SmokeSocket | undefined;
+  let reconnectedSocket: SmokeSocket | undefined;
   try {
     // Creation happens only after endpoint/confirmation validation and the
     // local browser harness are both ready, avoiding orphan smoke rooms.
@@ -201,8 +214,14 @@ async function run(): Promise<void> {
     await expect.poll(async () => (await oldMcp.readDiagram(credentials.sessionId, 'main')).mermaidText,
       { timeout: 15_000, message: 'Browser edit did not converge to authorized MCP.' }).toBe(browserSource);
 
+    assert(reconnectedSocket.isOpen(), 'Reconnected WebSocket closed before rotation.');
     const rotated = await rotateRoomAccess(endpoints.serverUrl, origin, nodeAccess);
-    await waitForClosed(reconnectedSocket.closed, 'Open WebSocket after key rotation');
+    const closeCode = await waitForClosed(reconnectedSocket.closed, 'Open WebSocket after key rotation');
+    assert(closeCode === 1008, `Expected a policy Close after key rotation, received ${closeCode}.`);
+    const oldAccess = await getRoomAccess(endpoints.serverUrl, origin, credentials.sessionId, nodeAccess.cookie);
+    const newAccess = await getRoomAccess(endpoints.serverUrl, origin, credentials.sessionId, rotated.cookie);
+    assert(oldAccess.status === 401 && newAccess.status === 204,
+      `Unexpected old/new cookie status after rotation: ${oldAccess.status}/${newAccess.status}.`);
     await expectRejectedWebSocket(endpoints.serverUrl, origin, credentials.sessionId, nodeAccess.cookie);
 
     await page.waitForFunction(() => {
@@ -222,7 +241,7 @@ async function run(): Promise<void> {
     assert(revokedMcp.status === 401, `Revoked MCP bearer returned ${revokedMcp.status}, expected 401.`);
     const renewedMcp = new ModernMcpClient(endpoints.mcpUrl, origin, rotated);
     await renewedMcp.getSession(credentials.sessionId);
-    console.log(`Production room-access smoke passed for session ${credentials.sessionId}.`);
+    console.log('Production room-access smoke passed: policy Close, cookie and MCP rotation verified.');
   } finally {
     initialSocket?.terminate();
     reconnectedSocket?.terminate();

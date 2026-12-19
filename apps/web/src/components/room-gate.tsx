@@ -4,14 +4,15 @@ import { WorkspaceButton } from './workspace-controls';
 
 import React, { FormEvent, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { checkRoomAccess, clearRoomKeyFragment, exchangeRoomKey, readRoomKeyFragment, RoomAccessApiError } from '../lib/room-access-api';
+import { checkRoomAccess, clearRoomKeyFragment, exchangeRoomKey, hasAgentSetupHint, readRoomKeyFragment, RoomAccessApiError } from '../lib/room-access-api';
 import { clearLocalWorkspaceHandoff, readLocalWorkspaceHandoff } from '../lib/local-workspace';
 import { SessionWorkspace } from './session-workspace';
 
 export type RoomGateState =
   | { status: 'checking' }
   | { status: 'locked'; failed: boolean }
-  | { status: 'authorized'; roomKey: string | null };
+  | { status: 'authorized'; roomKey: string; openAgentSetup?: boolean }
+  | { status: 'authorized'; roomKey: null };
 
 export function canMountProtectedWorkspace(state: RoomGateState): state is Extract<RoomGateState, { status: 'authorized' }> {
   return state.status === 'authorized';
@@ -41,7 +42,11 @@ export function RoomGateView({
   sessionId: string;
 }) {
   if (canMountProtectedWorkspace(gateState)) {
-    return <SessionWorkspace initialRoomKey={gateState.roomKey} sessionId={sessionId} />;
+    return <SessionWorkspace
+      initialRoomKey={gateState.roomKey}
+      initialAgentSetup={'openAgentSetup' in gateState && gateState.openAgentSetup === true}
+      sessionId={sessionId}
+    />;
   }
 
   if (gateState.status === 'checking') {
@@ -100,15 +105,22 @@ export function RoomGate({ sessionId }: { sessionId: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const fragmentKey = readRoomKeyFragment(window.location.hash);
+    const hash = window.location.hash;
+    const fragmentKey = readRoomKeyFragment(hash);
+    const authorizeCookie = () => {
+      if (controller.signal.aborted) return;
+      clearRoomKeyFragment(window.location, window.history);
+      setGateState({ status: 'authorized', roomKey: null });
+    };
 
     const authorize = async () => {
       if (fragmentKey) {
         try {
           await exchangeRoomKey(sessionId, fragmentKey, controller.signal);
           if (!controller.signal.aborted) {
+            const openAgentSetup = hash === window.location.hash && hasAgentSetupHint(hash);
             clearRoomKeyFragment(window.location, window.history);
-            setGateState({ status: 'authorized', roomKey: fragmentKey });
+            setGateState({ status: 'authorized', roomKey: fragmentKey, openAgentSetup });
           }
           return;
         } catch (error) {
@@ -122,9 +134,7 @@ export function RoomGate({ sessionId }: { sessionId: string }) {
           // HttpOnly cookie is still valid.
           try {
             await checkRoomAccess(sessionId, controller.signal);
-            if (!controller.signal.aborted) {
-              setGateState({ status: 'authorized', roomKey: null });
-            }
+            authorizeCookie();
             return;
           } catch {
             if (!controller.signal.aborted) {
@@ -137,9 +147,7 @@ export function RoomGate({ sessionId }: { sessionId: string }) {
 
       try {
         await checkRoomAccess(sessionId, controller.signal);
-        if (!controller.signal.aborted) {
-          setGateState({ status: 'authorized', roomKey: null });
-        }
+        authorizeCookie();
       } catch {
         if (!controller.signal.aborted) {
           setGateState({ status: 'locked', failed: false });
@@ -161,6 +169,7 @@ export function RoomGate({ sessionId }: { sessionId: string }) {
     setGateState({ status: 'locked', failed: false });
     try {
       await exchangeRoomKey(sessionId, candidate);
+      clearRoomKeyFragment(window.location, window.history);
       setRoomKeyDraft('');
       setGateState({ status: 'authorized', roomKey: candidate });
     } catch {

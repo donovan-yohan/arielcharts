@@ -5,7 +5,9 @@ import {
   createRoom,
   exchangeRoomKey,
   getMcpRoomBearer,
+  getRoomPromotionPath,
   getRoomReferencePath,
+  hasAgentSetupHint,
   getRoomSharePath,
   getRoomShareUrl,
   parseRoomReference,
@@ -92,6 +94,28 @@ describe('room access URL helpers', () => {
     expect(getRoomSharePath('abc123de', 'space /? key')).toBe('/s/abc123de#roomKey=space%20%2F%3F%20key');
     expect(getRoomShareUrl('https://charts.test/base', 'abc123de', 'space /? key')).toBe('https://charts.test/s/abc123de#roomKey=space%20%2F%3F%20key');
     expect(getRoomSharePath('abc123de', 'secret')).not.toContain('?');
+  });
+
+  it('adds a non-secret one-shot hint only for an agent promotion', () => {
+    const room = { sessionId: 'abc123de', roomKey: 'space & value' };
+    const agent = new URL(getRoomPromotionPath(room, 'agent'), 'https://charts.test');
+    expect(agent.search).toBe('');
+    expect(readRoomKeyFragment(agent.hash) === room.roomKey).toBe(true);
+    expect(hasAgentSetupHint(agent.hash)).toBe(true);
+    expect(getRoomPromotionPath(room, 'share') === getRoomSharePath(room.sessionId, room.roomKey)).toBe(true);
+    expect(hasAgentSetupHint('#other=agent')).toBe(false);
+  });
+
+  it('never forwards a setup hint when re-sharing a promoted room', () => {
+    const reference = parseRoomReference('/s/abc123de#roomKey=test&setup=agent');
+    expect(reference && getRoomReferencePath(reference)).toBe('/s/abc123de#roomKey=test');
+  });
+
+  it('clears an orphaned setup hint without treating it as a room key', () => {
+    const replaceState = vi.fn();
+    expect(readRoomKeyFragment('#setup=agent')).toBeNull();
+    clearRoomKeyFragment({ hash: '#setup=agent', pathname: '/s/abc123de', search: '' }, { replaceState, state: null });
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/s/abc123de');
   });
 
   it('reads a fragment once and clears it without losing unrelated query state', () => {

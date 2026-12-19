@@ -14,19 +14,21 @@ export async function expectAgentHeader(page: Page, label: string): Promise<void
   const geometry = await trigger.evaluate((button) => {
     const style = getComputedStyle(button);
     const header = button.closest('header')!;
-    const items = [header.querySelector('.workspace-logo')!, ...header.querySelectorAll('button,summary')]
+    const logo = header.querySelector('.workspace-logo')!;
+    const items = [logo, ...header.querySelectorAll('button,summary')]
       .filter((item) => item.getClientRects().length && !item.closest('.presenter-mobile-menu-items, [role="dialog"], [role="menu"]'));
     const boxes = items.map((item) => item.getBoundingClientRect());
     const bounds = header.getBoundingClientRect();
     return {
       label: button instanceof HTMLElement ? button.innerText.trim() : '', foreground: style.color, background: style.backgroundColor,
       adjacent: button.previousElementSibling?.getAttribute('data-testid') === 'share-session-button' && !button.nextElementSibling,
-      contained: boxes.every((box, index) => (!index || (box.width >= 44 && box.height >= 44)) && box.left >= bounds.left && box.right <= bounds.right
+      logoFits: logo.getBoundingClientRect().width <= logo.parentElement!.getBoundingClientRect().width + 0.5,
+      contained: boxes.every((box, index) => (items[index] === logo || (box.width >= 44 && box.height >= 44)) && box.left >= bounds.left && box.right <= bounds.right
         && box.top >= bounds.top && box.bottom <= bounds.bottom && (!index || box.left >= boxes[index - 1]!.right - 0.5)),
       unclipped: button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight,
     };
   });
-  assert(geometry.adjacent && geometry.contained && geometry.unclipped && /^(Work with an agent|Agent)$/u.test(geometry.label),
+  assert(geometry.adjacent && geometry.logoFits && geometry.contained && geometry.unclipped && /^(Work with an agent|Agent)$/u.test(geometry.label),
     `${label} agent header failed: ${JSON.stringify(geometry)}`);
   assertContrastAtLeast(geometry.foreground, geometry.background, 4.5, `${label} agent label`);
 }
@@ -253,7 +255,7 @@ export async function expectAgentPromotion(browser: BrowserHarness, baseUrl: str
     await expect(author.getByTestId(AGENT_TRIGGER)).toBeVisible({ timeout: 15_000 });
     expect(await author.evaluate(() => location.hash === '')).toBe(true);
     await expect(agentDialog(author)).toHaveCount(0);
-    for (const width of [376, 481, 721, 961]) {
+    for (const width of [320, 376, 390, 481, 721, 961]) {
       await author.setViewportSize({ width, height: 800 });
       await expectAgentHeader(author, `cookie-only ${width}`);
     }

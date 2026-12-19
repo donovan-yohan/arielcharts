@@ -8742,18 +8742,18 @@ async function validateWorkspaceUx(): Promise<void> {
   await withOwnedServices(async ({ baseUrl, mcpUrl, serverUrl }) => {
     const browser = await launchBrowserHarness();
     try {
-      await runHitTargetRegression(browser.browser);
       await expectLocalFirstWorkspaceEntry(browser, baseUrl, serverUrl);
       record(results, 'root shows state-driven local loading, makes no server request or WebSocket, persists an IndexedDB edit across reload with a saved-on-device status, and starts one protected online promotion containing that edit only after explicit share');
-      if (!slice || slice === 'agent') {
-        await expectAgentPromotion(browser, baseUrl, serverUrl);
-        await expectAgentRetry(browser, baseUrl, serverUrl);
-        record(results, 'local agent consent, editable stale promotion, protected one-shot setup and responsive private prompt recovery');
-      }
+      await runHitTargetRegression(browser.browser);
       if (slice !== 'agent') {
         await expectWorkspaceOnboarding(browser, baseUrl, serverUrl);
         record(results, 'nonmodal blank-canvas onboarding defers Escape to flyouts, persists only per browser/session/diagram dismissal, starts Mermaid/overlay tools through real handlers, focuses editors/canvas, and preserves compact canvas controls');
       }
+      const checkAgentSetup = async () => {
+        await expectAgentPromotion(browser, baseUrl, serverUrl);
+        await expectAgentRetry(browser, baseUrl, serverUrl);
+        record(results, 'local agent consent, editable stale promotion, protected one-shot setup and responsive private prompt recovery');
+      };
       const room = await createRoom(serverUrl, baseUrl);
       const roomAccess = await exchangeRoomAccess(serverUrl, baseUrl, room);
       const sessionId = room.sessionId;
@@ -8767,6 +8767,7 @@ async function validateWorkspaceUx(): Promise<void> {
         await expectAgentConnectionModal(page, mcpUrl, sessionId, roomAccess.cookie, 'cookie-only');
         await expectWorkspaceSettings(page, mcpUrl, sessionId, roomAccess.cookie);
         record(results, 'agent membership, clipboard, focus return and settings ownership');
+        await checkAgentSetup();
         return;
       }
       if (slice === 'semantic') {
@@ -8899,17 +8900,17 @@ async function validateWorkspaceUx(): Promise<void> {
 
       const { page } = await browser.newPage(DESKTOP_VIEWPORT);
       await visitWorkspace(page, baseUrl, sessionId, room.roomKey);
-        await expectAgentConnectionModal(page, mcpUrl, sessionId, roomAccess.cookie, 'in-memory');
-        record(results, 'fragment-derived room key supports private MCP prompt copy without displaying the credential');
-        await expectThemeContract(page);
-        record(results, 'system, light, and dark media resolution plus persistence');
-        await expectMermaidSyntaxHighlighting(page, mcp, sessionId);
-        record(results, 'Mermaid source tokens render in light, dark, and forced colors while incremental edits preserve selection and Yjs source');
-        // The theme contract already reloads after the fragment exchange, so the
-        // following check exercises cookie-only access without another navigation.
-        await expectAgentConnectionModal(page, mcpUrl, sessionId, roomAccess.cookie, 'cookie-only');
-        record(results, 'cookie-only reload hides raw key material and offers private-link and Settings recovery');
-        await selectThemePreference(page, 'light');
+      await expectAgentConnectionModal(page, mcpUrl, sessionId, roomAccess.cookie, 'in-memory');
+      record(results, 'fragment-derived room key supports private MCP prompt copy without displaying the credential');
+      await expectThemeContract(page);
+      record(results, 'system, light, and dark media resolution plus persistence');
+      await expectMermaidSyntaxHighlighting(page, mcp, sessionId);
+      record(results, 'Mermaid source tokens render in light, dark, and forced colors while incremental edits preserve selection and Yjs source');
+      // The theme contract already reloads after the fragment exchange, so the
+      // following check exercises cookie-only access without another navigation.
+      await expectAgentConnectionModal(page, mcpUrl, sessionId, roomAccess.cookie, 'cookie-only');
+      record(results, 'cookie-only reload hides raw key material and offers private-link and Settings recovery');
+      await selectThemePreference(page, 'light');
       await expectWorkspaceSettings(page, mcpUrl, sessionId, roomAccess.cookie);
       record(results, 'settings, agent connection, focus boundaries, canvas handoff, overlay coexistence, and stable chrome');
       const blankDiagramName = await expectTemplateMenu(page);
@@ -9080,6 +9081,10 @@ async function validateWorkspaceUx(): Promise<void> {
       } finally {
         await responsivePeerContext.close();
       }
+
+      // Each promotion creates a real room. Keep this burst separate from the
+      // initial fixtures so both paths respect the server's creation quota.
+      await checkAgentSetup();
     } finally {
       await browser.close();
     }

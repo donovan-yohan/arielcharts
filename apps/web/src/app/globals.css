@@ -492,6 +492,14 @@ code {
   min-width: 0;
 }
 
+.workspace-topbar-left {
+  container: wordmark / inline-size;
+  flex: 1;
+  font-size: 20px;
+}
+
+.workspace-topbar-right { flex: none; }
+
 .presenter-controls,
 .presenter-desktop-controls { align-items: center; display: flex; gap: 6px; }
 .presenter-controls button { min-height: 44px; }
@@ -1073,7 +1081,6 @@ code {
 
 .workspace-logo {
   color: var(--ink-strong);
-  font-size: 20px;
   font-weight: 700;
   flex: none;
 }
@@ -3033,30 +3040,8 @@ code {
     padding: max(6px, env(safe-area-inset-top)) 10px 6px 8px;
   }
 
-  .workspace-topbar-left,
-  .workspace-topbar-right {
-    width: auto;
-    min-width: 0;
-  }
-
-  .workspace-topbar-left {
-    flex: 0 1 auto;
-    overflow: hidden;
-  }
-
-  .workspace-topbar-right {
-    flex: 1 1 auto;
-    margin-left: auto;
-    justify-content: flex-end;
-    gap: 5px;
-  }
-
-  .workspace-logo {
-    font-size: 15px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  .workspace-topbar-left { font-size: 15px; }
+  .workspace-topbar-right { gap: 5px; }
 
   .workspace-main,
   .workspace-pane,
@@ -3864,7 +3849,7 @@ body:has(.overlay-toolbar-inspector) :is(.workspace-onboarding, .canvas-empty-ch
   .workspace-agent-short { display: inline; }
   .workspace-topbar .workspace-agent-trigger { padding: 8px 12px; }
 }
-@media (max-width: 375px) {
+@container wordmark (width < 7em) {
   .workspace-logo-full { display: none; }
   .workspace-logo-short { display: inline; }
 }

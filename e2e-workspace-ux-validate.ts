@@ -7657,15 +7657,16 @@ async function expectPhoneLiveCodingWorkspace(page: Page, label: string, diagram
   await selectTabByName(page, diagramName);
   await waitForCanvas(page, 'flowchart');
   await assertActiveTabVisible(page, `${label} initial tabs`);
-  if (label === 'mobile-390') {
-    const next = page.getByRole('tab').nth(1);
+  const assertAdjacentTab = async (index: number) => {
+    const next = page.getByRole('tab').nth(index);
     await expect.poll(() => next.evaluate((tab) => {
       const lane = tab.closest('.workspace-diagram-tab-scroller')!.getBoundingClientRect();
       const bounds = tab.getBoundingClientRect();
       return bounds.left >= lane.left && bounds.right <= lane.right;
-    }), { message: `${label} should fit Main and the next catalog tab beside New and Source` }).toBe(true);
+    }), { message: `${label} should fit the adjacent catalog tab beside the active diagram, New and Source` }).toBe(true);
     await assertTouchTarget(page, next, `${label} adjacent catalog tab`);
-  }
+  };
+  if (label === 'mobile-390' || label === 'mobile-320') await assertAdjacentTab(1);
   await assertPhoneSurface(page, label, 'canvas');
 
   await expect.poll(async () => (await presenceSignature(page)).length, {
@@ -7725,6 +7726,7 @@ async function expectPhoneLiveCodingWorkspace(page: Page, label: string, diagram
     await blankCreate.click();
     await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length === count + 1, beforeTabCount, { timeout: 15_000 });
     await assertActiveTabVisible(page, `${label} blank-sheet tab`);
+    await assertAdjacentTab(beforeTabCount - 1);
     await assertPhoneSurface(page, label, 'tab-overflow');
     await renameActiveDiagram(page, 'Phone scratchpad');
     await assertActiveTabVisible(page, `${label} renamed tab`);

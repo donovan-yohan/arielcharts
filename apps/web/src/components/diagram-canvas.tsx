@@ -4165,7 +4165,7 @@ export function DiagramCanvas({
       />
 
       <LaserPointerLayer
-        local={localLaser}
+        local={mode === 'laser' ? localLaser : null}
         localParticipant={localParticipant}
         remote={remoteCanvasPresence}
         transform={{ x: viewport.panX, y: viewport.panY, zoom: viewport.zoom }}

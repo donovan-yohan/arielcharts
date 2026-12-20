@@ -1044,7 +1044,9 @@ async function validateCollaboration({ baseUrl, mcpUrl, serverUrl }: E2eEndpoint
     await pageB.getByRole('button', { name: 'Zoom in' }).click();
     const cameraBBeforeLaser = await transformedLayer(pageB).getAttribute('style');
     await ensureOverlaySecondaryRail(pageA);
-    await pageA.getByRole('button', { name: 'Laser pointer', exact: true }).click();
+    const laserButton = pageA.getByRole('button', { name: 'Laser pointer', exact: true });
+    const localSamples = pageA.getByTestId('laser-pointer-local');
+    await laserButton.click();
     const canvasA = pageA.getByTestId('diagram-canvas');
     const canvasABox = await boxOf(canvasA, 'Laser canvas was missing.');
     const overlayToolbarBox = await pageA.getByLabel('Overlay scene controls', { exact: true }).boundingBox();
@@ -1071,46 +1073,60 @@ async function validateCollaboration({ baseUrl, mcpUrl, serverUrl }: E2eEndpoint
     await pageA.keyboard.press('Escape');
     await pageA.mouse.up();
     await remoteLaser.waitFor({ state: 'detached', timeout: 15_000 });
-    assert(await pageA.getByRole('button', { name: 'Laser pointer', exact: true }).count() === 1,
-      'Escape did not exit the laser tool.');
+    await expect(laserButton).toHaveAttribute('aria-pressed', 'false');
 
     const startLaserSample = async () => {
-      await pageA.getByRole('button', { name: 'Laser pointer', exact: true }).click();
+      await laserButton.click();
       await pageA.mouse.move(canvasABox.x + 220, laserBaseY + 40);
       await pageA.mouse.down();
       await pageA.mouse.move(canvasABox.x + 240, laserBaseY + 60);
+      await localSamples.first().waitFor({ state: 'visible', timeout: 15_000 });
       await remoteLaser.waitFor({ state: 'visible', timeout: 15_000 });
     };
-    const expectLaserExit = async (exit: () => Promise<void>, label: string, options: { releaseBeforeExit?: boolean; restoresCanvasLaserControl?: boolean } = {}) => {
-      if (options.releaseBeforeExit) {
-        await pageA.mouse.up();
-        await remoteLaser.waitFor({ state: 'detached', timeout: 15_000 });
-      }
+    const expectLaserExit = async (exit: () => Promise<void>, nextTool: string) => {
       await exit();
       await pageA.mouse.up();
       await remoteLaser.waitFor({ state: 'detached', timeout: 15_000 });
-      assert(await pageA.locator('[data-testid="laser-pointer-local"]').count() === 0,
-        `${label} left a local laser sample active.`);
-      if (options.restoresCanvasLaserControl !== false) await expect(pageA.getByRole('button', { name: 'Laser pointer', exact: true })).toHaveCount(1);
+      expect(await localSamples.count(), `Laser to ${nextTool} left a local sample active.`).toBe(0);
+      await expect(laserButton).toHaveAttribute('aria-pressed', 'false');
+      await expect(pageA.getByRole('button', { name: nextTool, exact: true })).toHaveAttribute('aria-pressed', 'true');
     };
     await startLaserSample();
-    await expectLaserExit(() => pageA.getByRole('button', { name: 'Laser pointer', exact: true }).click(), 'Unified laser toolbar exit', { releaseBeforeExit: true });
+    await pageA.mouse.up();
+    await remoteLaser.waitFor({ state: 'detached', timeout: 15_000 });
+    await expectLaserExit(() => laserButton.click(), 'Select tool');
+    for (const [key, nextTool] of [['l', 'Line'], ['v', 'Select tool']] as const) {
+      await startLaserSample();
+      await canvasA.focus();
+      // Read the first tool change, not a subsequent effect, pointer-up or trail expiry.
+      const transition = await laserButton.evaluateHandle((button) => {
+        const sample = '[data-testid="laser-pointer-local"]';
+        const state = { held: !!document.querySelector(sample), remaining: -1 };
+        const observer = new MutationObserver(() => {
+          if (button.getAttribute('aria-pressed') !== 'false') return;
+          state.remaining = document.querySelectorAll(sample).length;
+          observer.disconnect();
+        });
+        observer.observe(button, { attributeFilter: ['aria-pressed'] });
+        return state;
+      });
+      await expectLaserExit(() => pageA.keyboard.press(key), nextTool);
+      expect(await transition.jsonValue(), `Laser to ${nextTool} on keydown`).toEqual({ held: true, remaining: 0 });
+      await transition.dispose();
+    }
+    // Pointer capture routes a second mouse-down to the canvas. Space can
+    // activate the toolbar while the laser is still held; a click needs release.
+    const selectTool = pageA.getByRole('button', { name: 'Select tool', exact: true });
     await startLaserSample();
-    await expectLaserExit(async () => { await canvasA.focus(); await pageA.keyboard.press('l'); }, 'Laser L exit');
-    await startLaserSample();
-    await expectLaserExit(async () => { await canvasA.focus(); await pageA.keyboard.press('v'); }, 'Laser V exit');
+    await expectLaserExit(() => selectTool.press('Space'), 'Select tool');
     for (const overlayTool of ['Select tool', 'Pen', 'Highlighter', 'Erase stroke'] as const) {
       await startLaserSample();
-      if (overlayTool !== 'Select tool') {
-        // A physical toolbar click ends the held pointer first; prove the sample
-        // reached the peer, then activate its mutually-exclusive drawing tool.
-        await pageA.mouse.up();
-        await remoteLaser.waitFor({ state: 'detached', timeout: 15_000 });
-      }
-      await expectLaserExit(() => pageA.getByRole('button', { name: overlayTool, exact: true }).click(), `Laser ${overlayTool} exit`, { restoresCanvasLaserControl: false });
+      await pageA.mouse.up();
+      await remoteLaser.waitFor({ state: 'detached', timeout: 15_000 });
+      await expectLaserExit(() => pageA.getByRole('button', { name: overlayTool, exact: true }).click(), overlayTool);
       await canvasA.focus();
       await pageA.keyboard.press('v');
-      await expect(pageA.getByRole('button', { name: 'Laser pointer', exact: true })).toHaveCount(1);
+      await expect(selectTool).toHaveAttribute('aria-pressed', 'true');
     }
 
     await pageA.getByRole('button', { name: 'Laser pointer', exact: true }).click();

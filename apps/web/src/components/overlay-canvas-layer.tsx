@@ -134,7 +134,8 @@ type TransformDraft = {
 type InkTool = 'select' | InkMode | 'eraser';
 
 const BOX_TRANSFORM_HANDLES: readonly OverlayResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
-const BOX_TRANSFORM_KINDS = new Set<OverlayObjectRecord['kind']>(['annotation.text', 'annotation.sticky', 'shape.rectangle', 'shape.ellipse', 'shape.diamond', 'frame.section']);
+const TEXT_EDIT_KINDS = new Set<OverlayObjectRecord['kind']>(['annotation.text', 'annotation.sticky', 'shape.rectangle', 'shape.ellipse', 'shape.diamond']);
+const BOX_TRANSFORM_KINDS = new Set<OverlayObjectRecord['kind']>([...TEXT_EDIT_KINDS, 'frame.section']);
 const LINE_TRANSFORM_KINDS = new Set<OverlayObjectRecord['kind']>(['shape.line', 'shape.arrow']);
 export const OVERLAY_TOOLBAR_PILL_BORDER = 1;
 export const OVERLAY_TOOLBAR_AVAILABLE_HEIGHT_BOTTOM_INSET = 8;
@@ -291,6 +292,24 @@ export function viewportCenterToWorld(width: number, height: number, transform: 
     ? { x: viewport.x + viewport.width / 2, y: viewport.y + viewport.height / 2 }
     : { x: width / 2, y: height / 2 };
   return { x: (center.x - transform.x) / transform.zoom, y: (center.y - transform.y) / transform.zoom };
+}
+
+// Edit in screen space without resizing the shared object or moving the camera.
+function textEditorBounds(box: OverlayGeometry, viewport: OverlayCanvasLayerProps['viewport']): React.CSSProperties {
+  const inset = 8;
+  const left = (viewport?.x ?? 0) + inset;
+  const availableWidth = viewport?.width ? Math.max(44, viewport.width - 2 * inset) : Infinity;
+  const width = Math.min(Math.max(160, Math.abs(box.width)), availableWidth);
+  const top = `max(${viewport?.y ?? 0}px, var(--overlay-toolbar-safe-top, 0px))`;
+  const bottom = viewport?.height ? `${viewport.y + viewport.height}px` : '100%';
+  const limit = `min(${bottom}, 100% - var(--canvas-controls-toolbar-safe-bottom, 0px))`;
+  const height = `clamp(44px, ${Math.max(72, Math.abs(box.height))}px, ${limit} - ${top})`;
+  return {
+    width, height,
+    left: Math.max(left, Math.min(box.x, left + availableWidth - width)),
+    top: `clamp(${top}, ${box.y}px, ${limit} - ${height})`,
+    zIndex: 3,
+  };
 }
 
 export function OverlayCanvasLayer(props: OverlayCanvasLayerProps) {
@@ -1026,7 +1045,8 @@ export function OverlayCanvasLayer(props: OverlayCanvasLayerProps) {
       {objects.map((object) => {
         const dragging = dragOffset?.id === object.id ? dragOffset : null;
         const screenGeometry = screenGeometryForRender(object);
-        const geometry = geometryForRender(object);
+        const editable = TEXT_EDIT_KINDS.has(object.kind);
+        const editing = editable && editingId === object.id;
         const screenX = screenGeometry.x + (dragging?.x ?? 0) * props.transform.zoom;
         const screenY = screenGeometry.y + (dragging?.y ?? 0) * props.transform.zoom;
         return <div
@@ -1060,7 +1080,7 @@ export function OverlayCanvasLayer(props: OverlayCanvasLayerProps) {
             if (!writable || tool !== 'select' || event.target instanceof HTMLTextAreaElement) return;
             const step = event.shiftKey ? 10 : 1;
             if (event.key === 'Delete' || event.key === 'Backspace') { props.onDelete(selectedObjectIds.length ? selectedObjectIds : [object.id]); event.preventDefault(); }
-            else if (event.key === 'Enter' && (object.kind.startsWith('annotation.') || object.kind.startsWith('shape.'))) { setEditingId(object.id); event.preventDefault(); }
+            else if (event.key === 'Enter' && editable) { setEditingId(object.id); event.preventDefault(); }
             else if (event.key.startsWith('Arrow')) {
               const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
               const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
@@ -1072,22 +1092,25 @@ export function OverlayCanvasLayer(props: OverlayCanvasLayerProps) {
           tabIndex={writable && tool === 'select' ? 0 : -1}
           style={{
             background: object.kind === 'annotation.sticky' ? String(object.style.color ?? '#fef3a6') : object.kind === 'shape.ellipse' ? 'color-mix(in srgb, #dbeafe 45%, transparent)' : object.kind === 'shape.diamond' ? 'color-mix(in srgb, #ede9fe 45%, transparent)' : object.kind === 'shape.rectangle' ? 'color-mix(in srgb, #dcfce7 45%, transparent)' : object.kind === 'frame.section' ? 'color-mix(in srgb, #e2e8f0 25%, transparent)' : object.orphaned ? 'color-mix(in srgb, var(--warning) 18%, var(--surface-raised))' : 'transparent',
-            border: selectedIds.has(object.id) ? '2px solid var(--selection)' : '0',
-            borderRadius: object.kind === 'shape.ellipse' ? '50%' : 8,
+            border: !editing && selectedIds.has(object.id) ? '2px solid var(--selection)' : '0',
+            borderRadius: !editing && object.kind === 'shape.ellipse' ? '50%' : 8,
             cursor: writable && !isOverlayObjectLocked(props.scene, object) ? dragging ? 'grabbing' : 'grab' : 'default',
-            height: Math.abs(screenGeometry.height),
-            left: Math.min(screenX, screenX + screenGeometry.width),
             overflow: 'hidden',
-            pointerEvents: writable && (tool === 'select' || editingId === object.id) ? 'auto' : 'none',
+            pointerEvents: writable && (tool === 'select' || editing) ? 'auto' : 'none',
             position: 'absolute',
-            top: Math.min(screenY, screenY + screenGeometry.height),
-            transform: `rotate(${geometry.rotation}deg)`,
-            width: Math.abs(screenGeometry.width),
+            ...(editing ? textEditorBounds(screenGeometry, unobscuredViewport) : {
+              height: Math.abs(screenGeometry.height),
+              left: Math.min(screenX, screenX + screenGeometry.width),
+              top: Math.min(screenY, screenY + screenGeometry.height),
+              transform: `rotate(${screenGeometry.rotation}deg)`,
+              width: Math.abs(screenGeometry.width),
+            }),
           }}
         >
-          {object.kind === 'frame.section' ? <span style={{ padding: 8 }}>{typeof object.payload.label === 'string' ? object.payload.label : 'Frame'}</span> : object.kind === 'ink.stroke' ? <span className="sr-only">{object.payload.mode === 'highlighter' ? 'Highlighter' : 'Pen'} stroke</span> : object.kind.startsWith('annotation.') || object.kind === 'shape.rectangle' || object.kind === 'shape.ellipse' || object.kind === 'shape.diamond' ? editingId === object.id ? <textarea
+          {object.kind === 'frame.section' ? <span style={{ padding: 8 }}>{typeof object.payload.label === 'string' ? object.payload.label : 'Frame'}</span> : object.kind === 'ink.stroke' ? <span className="sr-only">{object.payload.mode === 'highlighter' ? 'Highlighter' : 'Pen'} stroke</span> : editable ? editing ? <textarea
             aria-label={`${object.kind === 'annotation.sticky' ? 'Sticky note' : 'Free text'} contents`}
             autoFocus
+            className="workspace-control-input"
             onChange={(event) => {
               if (compositionDrafts[object.id] !== undefined) setCompositionDrafts((drafts) => ({ ...drafts, [object.id]: event.target.value }));
               else commitText(object.id, object.body ?? '', event.target.value);
@@ -1116,7 +1139,7 @@ export function OverlayCanvasLayer(props: OverlayCanvasLayerProps) {
             }}
             placeholder={object.kind === 'annotation.sticky' ? 'Write a sticky note' : object.kind.startsWith('shape.') ? 'Shape label' : 'Add text'}
             readOnly={!writable || object.metadata.locked === true || (props.scene.layers ?? []).find(({ id }) => id === (object.layer ?? 'default'))?.locked === true || props.scene.objects.some((frame) => frame.kind === 'frame.section' && frame.metadata.locked === true && Array.isArray(frame.payload.members) && frame.payload.members.includes(object.id))}
-            style={{ background: 'transparent', border: 0, color: 'inherit', font: 'inherit', height: '100%', padding: 8, resize: 'none', width: '100%' }}
+            style={{ border: 0, borderRadius: 'inherit', display: 'block', font: 'inherit', height: '100%', outlineOffset: -2, padding: 8, resize: 'none' }}
             value={compositionDrafts[object.id] ?? object.body ?? ''}
           /> : <span onDoubleClick={() => { if (writable) setEditingId(object.id); }} style={{ display: 'block', minHeight: '100%', padding: 8, whiteSpace: 'pre-wrap' }}>{object.body ?? (typeof object.payload.label === 'string' ? object.payload.label : '')}</span> : (typeof object.payload.label === 'string' ? object.payload.label : null)}
           {object.orphaned ? <span> (orphaned)<span className="sr-only"> from Mermaid target</span></span> : null}

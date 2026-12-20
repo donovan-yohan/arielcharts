@@ -36,7 +36,7 @@ describe('server integration', () => {
     app = createApp(env);
 
     await new Promise<void>((resolve) => {
-      app.server.listen(0, resolve);
+      app.server.listen(0, '127.0.0.1', resolve);
     });
 
     port = (app.server.address() as AddressInfo).port;

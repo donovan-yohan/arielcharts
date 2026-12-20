@@ -997,36 +997,24 @@ export function observeCanvasToolbarSafeLane(
   };
 }
 
-function canStartTouchCanvasGesture(target: EventTarget | null, root: HTMLDivElement): boolean {
-  if (!(target instanceof Element)) {
-    return false;
-  }
-
-  if (target.closest(CANVAS_PAN_EXCLUSION_SELECTOR)) {
-    return false;
-  }
-
-  return root.contains(target);
-}
-
 function isCanvasSpacePanControl(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('input, select, textarea, form, [contenteditable="true"], [role="dialog"], [data-canvas-pan-exclusion="true"], [data-testid*="toolbar"]') !== null;
 }
 
-function canStartMouseCanvasPan(target: EventTarget | null, root: HTMLDivElement, handActive = false, spaceActive = false): boolean {
+function canStartCanvasPan(target: EventTarget | null, root: HTMLDivElement, mode: 'touch' | 'hand' | 'middle' | 'space'): boolean {
   if (!(target instanceof Element) || !root.contains(target)) {
     return false;
   }
 
-  if (target.closest('[data-subgraph-drag-target="true"]')) {
+  if (mode !== 'touch' && target.closest('[data-subgraph-drag-target="true"]')) {
     return true;
   }
 
-  if (spaceActive) {
+  if (mode === 'space') {
     return !target.closest('a, input, select, textarea, form, [contenteditable="true"], [role="dialog"], [data-testid*="toolbar"]');
   }
 
-  const exclusion = handActive
+  const exclusion = mode === 'hand'
     ? 'a, button, input, select, textarea, form, [contenteditable="true"], [role="dialog"], [data-canvas-pan-exclusion="true"], [data-testid*="toolbar"]'
     : CANVAS_PAN_EXCLUSION_SELECTOR;
   return !target.closest(exclusion);
@@ -2855,7 +2843,7 @@ export function DiagramCanvas({
 
   const handleTouchPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const canvas = containerRef.current;
-    if (event.pointerType !== 'touch' || !canvas || !canStartTouchCanvasGesture(event.target, canvas)) {
+    if (event.pointerType !== 'touch' || !canvas || !canStartCanvasPan(event.target, canvas, handActive ? 'hand' : 'touch')) {
       return;
     }
 
@@ -2864,7 +2852,7 @@ export function DiagramCanvas({
     }
 
     canvas.setPointerCapture(event.pointerId);
-  }, []);
+  }, [handActive]);
 
   const handleTouchPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType !== 'touch') {
@@ -2902,7 +2890,7 @@ export function DiagramCanvas({
       event.pointerType === 'touch'
       || (!isMiddleMouse && !isSpacePrimaryPointer)
       || !canvas
-      || !canStartMouseCanvasPan(event.target, canvas, handActive, spacePanning)
+      || !canStartCanvasPan(event.target, canvas, spacePanning ? 'space' : handActive ? 'hand' : 'middle')
     ) {
       return false;
     }

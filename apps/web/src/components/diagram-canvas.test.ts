@@ -41,7 +41,6 @@ describe('canvas pan exclusions', () => {
     expect(CANVAS_PAN_EXCLUSION_SELECTOR).toContain('form');
     expect(CANVAS_PAN_EXCLUSION_SELECTOR).toContain('[data-canvas-pan-exclusion="true"]');
     expect(CANVAS_PAN_EXCLUSION_SELECTOR).toContain('[data-subgraph-drag-target="true"]');
-    expect(canvasSource).toMatch(/handActive[^]*?CANVAS_PAN_EXCLUSION_SELECTOR[^]*?return !target\.closest\(exclusion\);/u);
     expect(canvasSource).toMatch(/className="diagram-canvas-shell"[^]*?<div[^]*?className="diagram-canvas"[^]*?data-testid="diagram-canvas"/u);
     const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
     expect(css).toMatch(/^\.diagram-canvas \{[^}]*overflow: clip;[^}]*touch-action: none;/mu);

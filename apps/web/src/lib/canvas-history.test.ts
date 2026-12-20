@@ -3,7 +3,7 @@ import * as Y from 'yjs';
 import { CanvasHistoryCoordinator, MAX_CANVAS_HISTORY_ENTRIES } from './canvas-history';
 import { createSourceEditorUndoManager } from './collaboration-origins';
 import { collaborationOrigins } from './collaboration-origins';
-import { applyDiff } from './diagram-mutations';
+import { applyDiff, MutationQueue } from './diagram-mutations';
 import { writeNodePositions } from './diagram-layout';
 import { addOverlayObject, getOverlayScene, moveOverlayObjects, readOverlayScene } from './overlay-scene';
 
@@ -30,6 +30,39 @@ function canvasText(doc: Y.Doc, source: Y.Text, next: string) {
 }
 
 describe('CanvasHistoryCoordinator', () => {
+  it.each(['closed', 'open'])('undoes and redoes a node rename with Source %s', async (mode) => {
+    const { source, history } = harness();
+    // y-codemirror.next reads the delta in its Y.Text observer while Source is open.
+    if (mode === 'open') source.observe((event) => { void event.delta; });
+    const queue = new MutationQueue(source, { transactionOrigin: collaborationOrigins.visual });
+    const { nextText } = await queue.editNodeLabel('A', 'Keyboard client');
+
+    expect(source.toString()).toContain('Keyboard client');
+    expect(history.undo()).toBe('applied');
+    expect(source.toString()).toBe('flowchart TD\nA');
+    expect(history.redo()).toBe('applied');
+    expect(source.toString()).toBe(nextText);
+    expect(history.depths).toEqual({ undo: 1, redo: 0 });
+    history.destroy();
+  });
+
+  it('does not absorb a peer source update applied by a canvas observer', () => {
+    const { doc, source, history } = harness();
+    const peer = new Y.Doc();
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    peer.getText('main-source').insert(0, '%% peer\n');
+    source.observe((_, transaction) => {
+      if (transaction.origin === collaborationOrigins.visual) Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer), 'remote-peer');
+    });
+    canvasText(doc, source, 'flowchart TD\nA[Client]');
+
+    expect(history.undo()).toBe('stale');
+    expect(source.toString()).toBe('%% peer\nflowchart TD\nA[Client]');
+    expect(history.depths).toEqual({ undo: 0, redo: 0 });
+    history.destroy();
+    peer.destroy();
+  });
+
   it('undoes draw, node move, draw, and semantic canvas replacement in exact reverse chronological order', () => {
     const { doc, diagramId, source, positions, history } = harness();
     addOverlayObject(doc, diagramId, draw('first'));

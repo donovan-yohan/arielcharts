@@ -2908,6 +2908,7 @@ function treemapForm(panel: Locator, path: readonly string[]): Locator {
 }
 
 type MermaidThemeEvidence = {
+  connected: boolean;
   fillColors: string[];
   geometryFingerprint: string;
   shapeCount: number;
@@ -2946,6 +2947,7 @@ async function mermaidThemeEvidence(root: Locator): Promise<MermaidThemeEvidence
         .filter((value) => Boolean(value) && value !== 'none' && value !== 'transparent' && value !== 'rgba(0, 0, 0, 0)'),
     )).sort();
     return {
+      connected: svg.isConnected,
       fillColors,
       geometryFingerprint: JSON.stringify({
         geometry,
@@ -2972,48 +2974,37 @@ async function expectThemeStableDiagramAndPanelGeometry(
 
   await selectThemePreference(page, 'light');
   await root.waitFor({ state: 'visible', timeout: 15_000 });
+  const palette = (sample: MermaidThemeEvidence) => JSON.stringify([sample.fillColors, sample.strokeColors, sample.textColors]);
+  const renderedDiagram = async (phase: string, accepts: (sample: MermaidThemeEvidence) => boolean) => {
+    // A render can replace the SVG between locator resolution and style sampling.
+    let accepted: MermaidThemeEvidence | undefined;
+    await expect.poll(async () => {
+      const sample = await mermaidThemeEvidence(root);
+      if (!sample.connected || !sample.shapeCount || !sample.geometryFingerprint || !sample.fillColors.length || !sample.textColors.length) {
+        return 'missing rendered geometry or palette';
+      }
+      if (!accepts(sample)) return palette(sample);
+      accepted = sample;
+      return 'ready';
+    }, { message: `${label} ${phase}`, timeout: 15_000 }).toBe('ready');
+    assert(accepted, `${label} missing ${phase} evidence.`);
+    return accepted;
+  };
+  const lightDiagram = await renderedDiagram('light palette', () => true);
   const lightPanel = await panelGeometry();
-  const lightDiagram = await mermaidThemeEvidence(root);
   assert(lightPanel.height > 0 && lightPanel.width > 0, `${label} had empty panel geometry: ${JSON.stringify(lightPanel)}.`);
-  assert(
-    lightDiagram.shapeCount > 0
-      && lightDiagram.geometryFingerprint.length > 0
-      && lightDiagram.fillColors.length > 0
-      && lightDiagram.textColors.length > 0,
-    `${label} lacked rendered light-theme geometry or palette evidence: ${JSON.stringify(lightDiagram)}.`,
-  );
   await saveScreenshot(page, `issue-55-${family}-light`);
 
   await selectThemePreference(page, 'dark');
-  await expect.poll(async () => {
-    const evidence = await mermaidThemeEvidence(root);
-    return JSON.stringify([evidence.fillColors, evidence.strokeColors, evidence.textColors]);
-  }, { message: `${label} dark palette transition`, timeout: 15_000 }).not.toBe(JSON.stringify([
-    lightDiagram.fillColors,
-    lightDiagram.strokeColors,
-    lightDiagram.textColors,
-  ]));
-  const darkPanel = await panelGeometry();
-  const darkDiagram = await mermaidThemeEvidence(root);
-  expect(darkPanel).toEqual(lightPanel);
+  const darkDiagram = await renderedDiagram('dark palette transition', (sample) => palette(sample) !== palette(lightDiagram));
+  expect(await panelGeometry()).toEqual(lightPanel);
   expect(darkDiagram.geometryFingerprint).toBe(lightDiagram.geometryFingerprint);
-  assert(
-    darkDiagram.shapeCount > 0 && darkDiagram.fillColors.length > 0 && darkDiagram.textColors.length > 0,
-    `${label} lacked rendered dark-theme geometry or palette evidence: ${JSON.stringify(darkDiagram)}.`,
-  );
   await saveScreenshot(page, `issue-55-${family}-dark`);
 
   await selectThemePreference(page, 'light');
-  await expect.poll(async () => {
-    const evidence = await mermaidThemeEvidence(root);
-    return JSON.stringify([evidence.fillColors, evidence.strokeColors, evidence.textColors]);
-  }, { message: `${label} light palette restoration`, timeout: 15_000 }).toBe(JSON.stringify([
-    lightDiagram.fillColors,
-    lightDiagram.strokeColors,
-    lightDiagram.textColors,
-  ]));
+  const restored = await renderedDiagram('light palette restoration', (sample) => palette(sample) === palette(lightDiagram));
   expect(await panelGeometry()).toEqual(lightPanel);
-  expect((await mermaidThemeEvidence(root)).geometryFingerprint).toBe(lightDiagram.geometryFingerprint);
+  expect(restored.geometryFingerprint).toBe(lightDiagram.geometryFingerprint);
 }
 
 async function writeMcpSourceAndAssertRemoteIsolation(
@@ -3408,6 +3399,7 @@ async function expectTreemapAndVennSemanticEditors(
     setC.getByRole("button", { name: "Save rename Venn set C", exact: true }),
     "Venn atomic set rename",
   );
+  await expect(venn.getByRole('form', { name: 'Venn set GammaSet', exact: true })).toBeVisible({ timeout: 15_000 });
   await expectThemeStableDiagramAndPanelGeometry(page, venn, 'venn', 'Venn semantic panel');
   await venn
     .getByLabel("New Venn overlap sets")
@@ -3797,7 +3789,8 @@ async function assertNormalMobileOverlayToolbar(page: Page, label: string): Prom
       && bounds.top >= railBounds.top && bounds.bottom <= railBounds.bottom
       && hit instanceof Node && button.contains(hit);
   });
-  for (let attempt = 0; attempt < 2 && !await lastAnnotateToolVisible(); attempt += 1) {
+  const swipeBudget = Math.ceil((beforeScroll.scrollWidth - beforeScroll.clientWidth - beforeScroll.scrollLeft) / 44);
+  for (let attempt = 0; attempt < swipeBudget && !await lastAnnotateToolVisible(); attempt += 1) {
     const beforeAttemptScroll = await annotateTools.evaluate((element) => element.scrollLeft);
     const railBounds = await annotateTools.boundingBox();
     assert(railBounds && railBounds.width >= 88 && railBounds.height >= 44,
@@ -3842,12 +3835,17 @@ async function assertNormalMobileOverlayToolbar(page: Page, label: string): Prom
     } finally {
       await session.detach();
     }
-    await annotateTools.evaluate(() => new Promise<void>((resolve) => window.setTimeout(resolve, 100)));
-    await expect(swipeTool).toHaveAttribute('aria-pressed', 'false');
-    await expect.poll(() => annotateTools.evaluate((element) => element.scrollLeft), {
-      message: `${label} annotate toolbar swipe did not settle to a new scroll position.`,
+    await expect.poll(() => annotateTools.evaluate(async (rail, from) => {
+      const beforeFrame = rail.scrollLeft;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const advance = rail.scrollLeft - from;
+      const remaining = rail.scrollWidth - rail.clientWidth - from;
+      return beforeFrame === rail.scrollLeft && advance >= Math.min(44, remaining);
+    }, beforeAttemptScroll), {
+      message: `${label} annotate swipe ${attempt + 1} must settle at least one tool farther along or reach the end.`,
       timeout: 5_000,
-    }).toBeGreaterThan(beforeAttemptScroll);
+    }).toBe(true);
+    await expect(swipeTool).toHaveAttribute('aria-pressed', 'false');
   }
   await expect.poll(lastAnnotateToolVisible, {
     message: `${label} annotate toolbar last tool remained clipped after trusted touch swipes: ${JSON.stringify(beforeScroll)}.`,
@@ -4295,6 +4293,63 @@ async function expectToolbarConnectSelectionBoundary(page: Page): Promise<void> 
   await expect(connect).toHaveAttribute('aria-pressed', 'false');
 }
 
+async function expectFlowchartKeyboardEditing(page: Page): Promise<void> {
+  await ensureSourceFlyoutOpen(page);
+  await waitForSource(page, FLOWCHART_FIXTURE);
+  await closeFlyout(page, 'source');
+  await triggerCanvasFit(page, 'keyboard Fit baseline');
+  const diagramFit = await waitForStableCanvasTransform(page, 'keyboard Fit baseline');
+  const node = page.locator('.react-flow__node[data-id="Browser"] .mermaid-flow-node');
+  const label = page.getByRole('textbox', { name: 'Node label', exact: true });
+  await node.press('Enter');
+  await expect(node).toHaveAttribute('aria-pressed', 'true');
+  await expect(label).toHaveCount(0);
+  await node.press('Shift+2');
+  const selectedFit = await waitForCameraChange(page, diagramFit, 'Shift+2 on a selected flowchart node');
+  expect(parseCameraTransform(selectedFit, 'selected node').zoom).toBeGreaterThan(parseCameraTransform(diagramFit, 'diagram').zoom);
+  await expect(node).toBeInViewport();
+  await node.press('Shift+1');
+  await expect.poll(() => renderedCanvasCameraTransform(page, 'Shift+1 on a flowchart node')).toBe(diagramFit);
+
+  await node.press('Enter');
+  await expect(label).toBeFocused();
+  await expect(label).toHaveValue('Browser');
+  await label.press('?');
+  await expect(label).toHaveValue('?');
+  await expect(page.getByRole('dialog', { name: 'Canvas keyboard shortcuts', exact: true })).toHaveCount(0);
+  await label.fill('Keyboard client');
+  await label.press('Enter');
+  await expect(node).toHaveText('Keyboard client');
+  await ensureSourceFlyoutOpen(page);
+  const edited = await canonicalSource(page);
+  expect(edited).toContain('Keyboard client');
+  const undo = page.getByRole('button', { name: 'Undo canvas change', exact: true });
+  const redo = page.getByRole('button', { name: 'Redo canvas change', exact: true });
+  await undo.press('Enter');
+  await waitForSource(page, FLOWCHART_FIXTURE);
+  await expect(node).toHaveText('Browser');
+  await redo.press('Space');
+  await waitForSource(page, edited);
+  await expect(node).toHaveText('Keyboard client');
+  await undo.press('Enter');
+  await waitForSource(page, FLOWCHART_FIXTURE);
+  await expect(node).toHaveText('Browser');
+
+  await verifiedClick(page, node, 'select source node for cancelled connection');
+  await node.press('c');
+  await expect(page.getByText('click target node [esc cancel]', { exact: true })).toBeVisible();
+  await page.locator('.react-flow__node[data-id="Service"] .mermaid-flow-node').press('Enter');
+  const edge = page.getByRole('textbox', { name: 'New edge label', exact: true });
+  await expect(edge).toBeFocused();
+  await edge.fill('Discard this edge');
+  await edge.press('Escape');
+  await expect(edge).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Select tool', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.react-flow__edge')).toHaveCount(3);
+  await waitForSource(page, FLOWCHART_FIXTURE);
+  await closeFlyout(page, 'source');
+}
+
 async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<void> {
   const node = page.locator('.react-flow__node').first();
   const nodeSurface = node.locator('.mermaid-flow-node').first();
@@ -4303,6 +4358,39 @@ async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<voi
   await page.mouse.click(blankPoint.x, blankPoint.y);
   await expect(node).not.toHaveClass(/(?:^|\s)selected(?:\s|$)/u);
   const hand = page.getByRole('button', { name: 'Hand tool', exact: true });
+  const canvas = page.getByTestId('diagram-canvas');
+  await canvas.focus();
+  await page.keyboard.press('h');
+  await expect(hand).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas).toBeFocused();
+  await expect(canvas).toHaveCSS('outline-style', 'solid');
+  await expect(canvas).toHaveCSS('outline-width', '2px');
+  await saveScreenshot(page, 'hand-keyboard-focus');
+  const beforePan = await waitForStableCanvasTransform(page, 'Hand before node drag');
+  const initialNodePosition = await node.evaluate((element) => element.style.transform);
+  await nodeSurface.hover();
+  await page.mouse.down();
+  try {
+    const box = await nodeSurface.boundingBox();
+    assert(box, 'Hand drag has no node bounds.');
+    await page.mouse.move(box.x + box.width / 2 + 36, box.y + box.height / 2 + 20, { steps: 4 });
+    await waitForCameraChange(page, beforePan, 'Hand drag on a node');
+    await page.keyboard.press('h');
+    await expect(canvas).toBeFocused();
+    expect(await canvas.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
+    await expect(canvas).toHaveCSS('outline-style', 'none');
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(canvas).toHaveCSS('outline-style', 'solid');
+  expect(await node.evaluate((element) => element.style.transform)).toBe(initialNodePosition);
+  await page.keyboard.press('v');
+  await page.keyboard.down('Space');
+  try {
+    await expect(canvas).toHaveCSS('outline-style', 'solid');
+  } finally {
+    await page.keyboard.up('Space');
+  }
   await verifiedClick(page, hand, 'activate Hand before flow-node click');
   await expect(hand).toHaveAttribute('aria-pressed', 'true');
   await verifiedClick(page, nodeSurface, 'click flow node while Hand is active');
@@ -4311,6 +4399,10 @@ async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<voi
 
   await replaceSource(page, HAND_SUBGRAPH_FIXTURE);
   await waitForCanvas(page, 'flowchart');
+  await collapseOverlaySecondaryRail(page);
+  await triggerCanvasFit(page, 'fit section for Hand gestures');
+  const zoomOut = page.getByRole('button', { name: 'Zoom out', exact: true });
+  await verifiedClick(page, zoomOut, 'expose section header below the primary toolbar');
   await verifiedClick(page, hand, 'reactivate Hand before subgraph-header gestures');
   await expect(hand).toHaveAttribute('aria-pressed', 'true');
   const header = page.getByTestId('canvas-subgraph-header-guarded');
@@ -4324,6 +4416,8 @@ async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<voi
     message: 'Hand double-click on a subgraph header changed Mermaid source.',
     timeout: 5_000,
   }).toBe(sourceBeforeHeaderGestures);
+  await verifiedClick(page, zoomOut, 'expose section header after double-click Fit');
+  await assertHitTarget(page, header, 'Hand section touch and drag target');
   const headerBox = await header.boundingBox();
   assert(headerBox, 'Hand subgraph-header touch test has no header bounds.');
   const touchSession = await page.context().newCDPSession(page);
@@ -4340,6 +4434,17 @@ async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<voi
     timeout: 5_000,
   }).toBe(sourceBeforeHeaderGestures);
   await saveScreenshot(page, 'arbitration2-hand-subgraph-header');
+  const positions = () => page.locator('.react-flow__node').evaluateAll((nodes) => nodes.map((element) => element.style.transform));
+  const beforeHeaderDrag = await positions();
+  const headerCamera = await waitForStableCanvasTransform(page, 'Hand before section drag');
+  await header.hover();
+  await page.mouse.down();
+  await page.mouse.move(headerBox.x + headerBox.width / 2 + 40, headerBox.y + headerBox.height / 2 + 24, { steps: 4 });
+  await page.mouse.up();
+  await waitForCameraChange(page, headerCamera, 'Hand drag on a section');
+  expect(await positions()).toEqual(beforeHeaderDrag);
+  await expect(section).toHaveAttribute('data-selected', 'false');
+  await ensureOverlaySecondaryRail(page);
   await verifiedClick(page, page.getByRole('button', { name: 'Select tool', exact: true }), 'leave Hand after flow-node click');
   await replaceSource(page, FLOWCHART_FIXTURE);
   await waitForCanvas(page, 'flowchart');
@@ -4526,10 +4631,23 @@ async function expectOverlayPointerKeyboardOwnership(page: Page): Promise<void> 
 
 async function expectShortcutsDialogKeyboardBehavior(page: Page): Promise<void> {
   const canvas = page.getByTestId('diagram-canvas');
+  await triggerCanvasFit(page, 'Mermaid bounds before adding a shortcut fixture');
+  const mermaidFit = await waitForStableCanvasTransform(page, 'Mermaid bounds before adding a shortcut fixture');
   await createOverlayAt(page, 'Rectangle', 3);
   await verifiedClick(page, page.getByRole('button', { name: 'Select tool', exact: true }), 'select shortcut-origin overlay fixture');
   const overlayObject = page.locator('[data-testid^="overlay-object-"]').last();
   await overlayObject.click();
+  await expect(overlayObject).toHaveAttribute('data-selected', 'true');
+  await overlayObject.press('Shift+2');
+  await waitForCameraChange(page, mermaidFit, 'Shift+2 on the focused overlay');
+  await expect(overlayObject).toBeInViewport();
+  await overlayObject.press('Shift+1');
+  await expect.poll(() => renderedCanvasCameraTransform(page, 'Shift+1 on an overlay')).toBe(mermaidFit);
+  await overlayObject.press('?');
+  const overlayDialog = page.getByRole('dialog', { name: 'Canvas keyboard shortcuts', exact: true });
+  await verifiedClick(page, overlayDialog.getByRole('button', { name: 'Close keyboard shortcuts', exact: true }), 'close help without clearing the overlay selection');
+  await expect(overlayDialog).toHaveCount(0);
+  await expect(overlayObject).toBeFocused();
   await expect(overlayObject).toHaveAttribute('data-selected', 'true');
   const openFromCanvas = async () => {
     const [blankPoint] = await allowedCanvasGesturePoints(page, 'shortcut-help canvas origin', 1, 0);
@@ -4551,6 +4669,30 @@ async function expectShortcutsDialogKeyboardBehavior(page: Page): Promise<void> 
   const keyboardDialog = await openFromCanvas();
   const close = keyboardDialog.getByRole('button', { name: 'Close keyboard shortcuts', exact: true });
   await expect(close).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(close).toBeFocused();
+  for (const background of [canvas, page.getByTestId('source-flyout-toggle'), page.getByTestId('overlay-toolbar-primary').locator('[aria-label="Hand tool"]')]) {
+    await background.evaluate((element) => element.focus());
+    await expect(close, 'The workspace behind shortcut help must be inert.').toBeFocused();
+  }
+  const camera = await waitForStableCanvasTransform(page, 'opening shortcut help');
+  await keyboardDialog.getByRole('heading', { name: 'Keyboard shortcuts', exact: true }).hover();
+  await page.mouse.wheel(0, 100);
+  await page.keyboard.press('h');
+  await expect(close).toBeFocused();
+  expect(await waitForStableCanvasTransform(page, 'scrolling shortcut help')).toBe(camera);
+  await saveScreenshot(page, 'keyboard-shortcuts');
+  const group = (name: string) => keyboardDialog.locator('section').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  for (const binding of ['V Select', 'H Hand', 'K Laser']) {
+    await expect(group('Canvas')).toContainText(binding);
+    await expect(group('Overlay')).not.toContainText(binding);
+  }
+  await expect(group('Canvas')).toContainText('Shift+1 Fit Mermaid diagram');
+  await expect(group('Canvas')).toContainText('Shift+2 Fit selection');
+  await expect(group('Flowchart')).toContainText('C Connect');
+  await expect(group('Overlay')).toContainText('More canvas tools: Sticky note and Highlighter');
   await expect(keyboardDialog).toContainText(/(?:Ctrl|⌘)\+A Select all visible unlocked overlays/u);
   await expect(keyboardDialog).toContainText(/(?:Ctrl|⌘)\+D Duplicate/u);
   await expect(keyboardDialog).toContainText(/Delete\/Backspace Delete · Arrow Nudge 1 · Shift\+Arrow Nudge 10/u);
@@ -4563,12 +4705,15 @@ async function expectShortcutsDialogKeyboardBehavior(page: Page): Promise<void> 
   await close.press('Space');
   await expect(keyboardDialog).toHaveCount(0);
   await pollCanvasContainsFocus(page, canvas, 'Space on focused Close did not close the keyboard dialog and restore canvas focus');
+  await expect(canvas).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Hand tool', exact: true })).toHaveAttribute('aria-pressed', 'false');
 
 
   const escapeDialog = await openFromCanvas();
   await page.keyboard.press('Escape');
   await expect(escapeDialog).toHaveCount(0);
   await pollCanvasContainsFocus(page, canvas, 'Escape did not restore keyboard shortcut focus to its canvas trigger');
+  await expect(canvas).toBeFocused();
 
 
   const assertShortcutOrigin = async (origin: Locator, closeWith: 'Escape' | 'Space', label: string): Promise<void> => {
@@ -4588,6 +4733,11 @@ async function expectShortcutsDialogKeyboardBehavior(page: Page): Promise<void> 
   const mermaidNode = page.locator('.mermaid-flow-node').first();
   await assertShortcutOrigin(mermaidNode, 'Escape', 'Mermaid-node Escape');
   await assertShortcutOrigin(mermaidNode, 'Space', 'Mermaid-node Close');
+  await assertShortcutOrigin(page.locator('.mermaid-flow-node').nth(1), 'Escape', 'Non-first Mermaid node');
+  const sourceToggle = page.getByTestId('source-flyout-toggle');
+  await sourceToggle.focus();
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(sourceToggle, 'A late focus restore must not override the next keyboard target.').toBeFocused();
   await assertShortcutOrigin(overlayObject, 'Escape', 'Overlay-object Escape');
   await assertShortcutOrigin(overlayObject, 'Space', 'Overlay-object Close');
 
@@ -4608,6 +4758,7 @@ async function expectShortcutsDialogKeyboardBehavior(page: Page): Promise<void> 
   const backdrop = page.getByTestId('shortcuts-dialog-backdrop');
   await backdrop.click({ position: { x: 2, y: 2 } });
   await expect(backdropDialog).toHaveCount(0);
+  await expect(canvas).toBeFocused();
   await overlayObject.focus();
   await overlayObject.press('Backspace');
   await expect(overlayObject).toHaveCount(0);
@@ -4634,6 +4785,15 @@ async function expectDesktopToolbarSafeLane(page: Page): Promise<void> {
     && Math.abs(primaryBefore.x - primaryAfter.x) <= 1 && Math.abs(primaryBefore.y - primaryAfter.y) <= 1
     && Math.abs(primaryBefore.width - primaryAfter.width) <= 1 && Math.abs(primaryBefore.height - primaryAfter.height) <= 1,
   `Toolbar did not contract to its primary lane without shifting primary bounds: ${JSON.stringify({ collapsedBounds, expandedBounds, primaryAfter, primaryBefore })}.`);
+
+  await canvas.press('?');
+  const sequenceHelp = page.getByRole('dialog', { name: 'Canvas keyboard shortcuts', exact: true });
+  await expect(sequenceHelp).toContainText('Shift+1 Fit Mermaid diagram');
+  await expect(sequenceHelp).toContainText('T Text');
+  await expect(sequenceHelp).not.toContainText(/Flowchart|C Connect|N Add node|Edit selected node/u);
+  await page.keyboard.press('Escape');
+  await expect(sequenceHelp).toHaveCount(0);
+  await expect(canvas).toBeFocused();
 }
 
 async function expectOverlaySceneFoundation(page: Page, diagramName: string): Promise<void> {
@@ -6634,257 +6794,7 @@ H,I,1`;
     overlayToggle,
     `${label} closed overlay toggle after Cynefin panel scroll`,
   );
-  await resetFixedWorkspaceOrigin(page, `${label} Treemap`);
-  const responsiveTreemap = `treemap-beta\n  "Portfolio"\n${Array.from({ length: 10 }, (_, index) => `    "Leaf ${index}": ${index + 1}`).join("\n")}`;
-  await replaceSource(page, responsiveTreemap);
-  await waitForSource(page, responsiveTreemap);
-  await waitForSemanticMode(page, "Treemap · editable · form");
-  await closeFlyout(page, "source");
-  const treemapPanel = page.getByTestId("treemap-editor-controls");
-  await treemapPanel.waitFor({ state: "visible", timeout: 15_000 });
-  await resetFixedWorkspaceOrigin(page, `${label} Treemap visible panel`);
-  await assertContainedInViewport(
-    page,
-    treemapPanel,
-    `${label} Treemap semantic panel`,
-  );
-  const treemapGeometry = await treemapPanel.evaluate((element) => ({
-    clientHeight: element.clientHeight,
-    scrollHeight: element.scrollHeight,
-  }));
-  assert(
-    treemapGeometry.scrollHeight > treemapGeometry.clientHeight,
-    `${label} Treemap panel did not provide internal scrolling: ${JSON.stringify(treemapGeometry)}.`,
-  );
-  const treemapAdd = treemapPanel.getByRole("button", {
-    name: "Add node",
-    exact: true,
-  });
-  await scrollErControlIntoView(treemapAdd);
-  await assertTouchTarget(
-    page,
-    treemapAdd,
-    `${label} Treemap add-node control`,
-  );
-  await treemapAdd.focus();
-  assert(
-    await treemapAdd.evaluate((element) => document.activeElement === element),
-    `${label} Treemap add node was not keyboard focusable.`,
-  );
-  const lastTreemapDelete = treemapForm(treemapPanel, [
-    "Portfolio",
-    "Leaf 9",
-  ]).getByLabel(
-    `Delete ${treemapControlLabel(["Portfolio", "Leaf 9"])} subtree containing 1 node`,
-  );
-  await scrollErControlIntoView(lastTreemapDelete);
-  await assertTouchTarget(
-    page,
-    lastTreemapDelete,
-    `${label} Treemap scrolled-last delete control`,
-  );
-  await treemapPanel.getByLabel("New Treemap node label").fill("Mobile");
-  await treemapPanel.getByLabel("New Treemap node value").fill("11");
-  await assertAndClickBoardControl(
-    page,
-    treemapAdd,
-    `${label} Treemap real mutation`,
-  );
-  const treemapAdded = `${responsiveTreemap}\n    "Mobile": 11`;
-  await ensureSourceFlyoutOpen(page);
-  await expect
-    .poll(() => canonicalSource(page), { timeout: 15_000 })
-    .toBe(treemapAdded);
-  await closeFlyout(page, "source");
-  const leafZero = treemapForm(treemapPanel, ["Portfolio", "Leaf 0"]);
-  const leafZeroValue = leafZero.getByLabel(
-    `${treemapControlLabel(["Portfolio", "Leaf 0"])} value`,
-  );
-  await scrollErControlIntoView(leafZeroValue);
-  await leafZeroValue.fill("-1");
-  await assertAndClickBoardControl(
-    page,
-    leafZero.getByRole("button", { name: "Save", exact: true }),
-    `${label} Treemap invalid numeric no-write`,
-  );
-  const treemapError = treemapPanel.getByRole("alert");
-  const responsiveTreemapBanner = treemapError;
-  await expect(treemapError).toHaveText(
-    "Treemap values must be finite numbers greater than zero.",
-  );
-  await expect(responsiveTreemapBanner).toContainText(
-    "Treemap values must be finite numbers greater than zero.",
-  );
-  await assertClosedOverlayToggleBesideError(
-    page,
-    responsiveTreemapBanner,
-    `${label} Treemap mutation-error coexistence`,
-  );
-  if (label.startsWith('mobile-390') || label.startsWith('mobile-320')) {
-    await assertCompactErrorToolbarAndRecovery(
-      page,
-      responsiveTreemapBanner,
-      leafZero.getByRole('button', { name: 'Save', exact: true }),
-      `${label} Treemap`,
-    );
-  }
-  await expect(leafZeroValue).toHaveValue("-1");
-  await ensureSourceFlyoutOpen(page);
-  await expect
-    .poll(() => canonicalSource(page), { timeout: 15_000 })
-    .toBe(treemapAdded);
-  await closeFlyout(page, "source");
-  await leafZeroValue.fill("1");
-  await assertAndClickBoardControl(
-    page,
-    leafZero.getByRole("button", { name: "Save", exact: true }),
-    `${label} Treemap recovery`,
-  );
-  await expect(treemapError).toHaveCount(0);
-  await expect(responsiveTreemapBanner).toHaveCount(0);
-  if (label.startsWith('mobile-390') || label.startsWith('mobile-320')) {
-    await assertNormalMobileOverlayToolbar(page, `${label} Treemap error recovery`);
-  }
-  const treemapUndo = await focusCurrentDiagramCanvas(
-    page,
-    `${label} Treemap undo`,
-  );
-  await treemapUndo.press("ControlOrMeta+z");
-  await ensureSourceFlyoutOpen(page);
-  await expect
-    .poll(() => canonicalSource(page), { timeout: 15_000 })
-    .toBe(responsiveTreemap);
-  await closeFlyout(page, "source");
-  const advancedTreemap =
-    'treemap-beta\n  "Root":::important\n    "Leaf": 1';
-  await replaceSource(page, advancedTreemap);
-  await waitForSource(page, advancedTreemap);
-  await expect
-    .poll(() => page.getByTestId("diagram-mode").textContent(), {
-      timeout: 15_000,
-    })
-    .toBe("Treemap · source only");
-  await closeFlyout(page, "source");
-  await expect(treemapPanel).toHaveCount(0);
-  await resetFixedWorkspaceOrigin(page, `${label} Venn`);
-  const responsiveVenn = `venn-beta\n${["A", "B", "C", "D", "E", "F"].map((name, index) => `  set ${name}: ${index + 2}`).join("\n")}\n  union A, B: 1\n  union C, D: 1\n  union E, F: 1`;
-  await replaceSource(page, responsiveVenn);
-  await waitForSource(page, responsiveVenn);
-  await waitForSemanticMode(page, "Venn · editable · form");
-  await closeFlyout(page, "source");
-  const vennPanel = page.getByTestId("venn-editor-controls");
-  await vennPanel.waitFor({ state: "visible", timeout: 15_000 });
-  await resetFixedWorkspaceOrigin(page, `${label} Venn visible panel`);
-  await assertContainedInViewport(
-    page,
-    vennPanel,
-    `${label} Venn semantic panel`,
-  );
-  const vennGeometry = await vennPanel.evaluate((element) => ({
-    clientHeight: element.clientHeight,
-    scrollHeight: element.scrollHeight,
-  }));
-  assert(
-    vennGeometry.scrollHeight > vennGeometry.clientHeight,
-    `${label} Venn panel did not provide internal scrolling: ${JSON.stringify(vennGeometry)}.`,
-  );
-  const vennAdd = vennPanel.getByRole("button", {
-    name: "Add subset",
-    exact: true,
-  });
-  await scrollErControlIntoView(vennAdd);
-  await assertTouchTarget(page, vennAdd, `${label} Venn authored-set control`);
-  await vennAdd.focus();
-  assert(
-    await vennAdd.evaluate((element) => document.activeElement === element),
-    `${label} Venn add subset was not keyboard focusable.`,
-  );
-  const lastVennDelete = vennPanel
-    .getByRole("form", { name: "Venn overlap E and F", exact: true })
-    .getByLabel("Delete Venn overlap E and F");
-  await scrollErControlIntoView(lastVennDelete);
-  await assertTouchTarget(
-    page,
-    lastVennDelete,
-    `${label} Venn scrolled-last delete control`,
-  );
-  await vennPanel.getByLabel("New Venn set id").fill("G");
-  await vennPanel.getByLabel("New Venn subset value").fill("8");
-  await assertAndClickBoardControl(
-    page,
-    vennAdd,
-    `${label} Venn real authored-set mutation`,
-  );
-  const vennAdded = responsiveVenn.replace(
-    "  union A, B: 1",
-    "  set G: 8\n  union A, B: 1",
-  );
-  await ensureSourceFlyoutOpen(page);
-  await expect
-    .poll(() => canonicalSource(page), { timeout: 15_000 })
-    .toBe(vennAdded);
-  await closeFlyout(page, "source");
-  await vennPanel.getByLabel("New Venn set id").fill("H");
-  const newVennValue = vennPanel.getByLabel("New Venn subset value");
-  await newVennValue.fill("-1");
-  await assertAndClickBoardControl(
-    page,
-    vennAdd,
-    `${label} Venn invalid numeric no-write`,
-  );
-  const vennError = vennPanel.getByRole("alert");
-  const responsiveVennBanner = vennError;
-  await expect(vennError).toHaveText(
-    "Venn base set values must be finite numbers greater than zero.",
-  );
-  await expect(responsiveVennBanner).toContainText(
-    "Venn base set values must be finite numbers greater than zero.",
-  );
-  await assertClosedOverlayToggleBesideError(
-    page,
-    responsiveVennBanner,
-    `${label} Venn mutation-error coexistence`,
-  );
-  if (label.startsWith('mobile-390') || label.startsWith('mobile-320')) {
-    await assertCompactErrorToolbarAndRecovery(page, responsiveVennBanner, vennAdd, `${label} Venn`);
-  }
-  await expect(newVennValue).toHaveValue("-1");
-  await ensureSourceFlyoutOpen(page);
-  await expect
-    .poll(() => canonicalSource(page), { timeout: 15_000 })
-    .toBe(vennAdded);
-  await closeFlyout(page, "source");
-  await newVennValue.fill("9");
-  await assertAndClickBoardControl(page, vennAdd, `${label} Venn recovery`);
-  await expect(vennError).toHaveCount(0);
-  await expect(responsiveVennBanner).toHaveCount(0);
-  if (label.startsWith('mobile-390') || label.startsWith('mobile-320')) {
-    await assertNormalMobileOverlayToolbar(page, `${label} Venn error recovery`);
-  }
-  const vennUndo = await focusCurrentDiagramCanvas(page, `${label} Venn undo`);
-  await vennUndo.press("ControlOrMeta+z");
-  await vennUndo.press("ControlOrMeta+z");
-  await ensureSourceFlyoutOpen(page);
-  await expect
-    .poll(() => canonicalSource(page), { timeout: 15_000 })
-    .toBe(responsiveVenn);
-  await closeFlyout(page, "source");
-  const advancedVenn = "venn-beta\n  title Advanced\n  set A: 1";
-  await replaceSource(page, advancedVenn);
-  await waitForSource(page, advancedVenn);
-  await expect
-    .poll(() => page.getByTestId("diagram-mode").textContent(), {
-      timeout: 15_000,
-    })
-    .toBe("Venn · source only");
-  await closeFlyout(page, "source");
-  await expect(vennPanel).toHaveCount(0);
-  await overlayToggle.scrollIntoViewIfNeeded();
-  await assertTouchTarget(
-    page,
-    overlayToggle,
-    `${label} closed overlay toggle after Treemap/Venn panel scroll`,
-  );
+  await expectScrollableTreePanels(page, label);
   const responsiveWardley = `${WARDLEY_DIAGRAM_FIXTURE}\n${Array.from({ length: 8 }, (_, index) => `  note "Mobile note ${index}" [0.${index + 1}, 0.5]`).join('\n')}`;
   await replaceSource(page, responsiveWardley);
   await waitForSource(page, responsiveWardley);
@@ -6953,6 +6863,261 @@ H,I,1`;
   await waitForSource(page, FLOWCHART_FIXTURE);
   await closeFlyout(page, "source");
   await waitForCanvas(page, "flowchart");
+}
+
+async function expectScrollableTreePanels(page: Page, label: string): Promise<void> {
+  const overlayToggle = page.getByRole('button', { name: 'Select tool', exact: true });
+  const checkLastAction = async (target: Locator, kind: string) => {
+    const camera = await waitForCatalogStarterCameraReady(page, `${label} ${kind} before panel scroll`);
+    await scrollErControlIntoView(target);
+    await target.focus();
+    await expect(target).toBeFocused();
+    await assertTouchTarget(page, target, `${label} ${kind} scrolled-last delete control`);
+    const inPanel = await target.evaluate((action) => {
+      const element = action.closest('[data-workspace-panel="semantic"]');
+      if (!element) return false;
+      const bounds = element.getBoundingClientRect();
+      const button = action.getBoundingClientRect();
+      return element.scrollTop > 0 && button.top >= bounds.top && button.bottom <= bounds.bottom;
+    });
+    assert(inPanel, `${label} ${kind} must scroll the editor and show the entire last action.`);
+    assert(await waitForCatalogStarterCameraReady(page, `${label} ${kind} after panel scroll`) === camera,
+      `${label} ${kind} panel scrolling moved the canvas.`);
+    await saveScreenshot(page, `${label}-${kind}-last`);
+  };
+  await resetFixedWorkspaceOrigin(page, `${label} Treemap`);
+  const responsiveTreemap = `treemap-beta\n  "Portfolio"\n${Array.from({ length: 10 }, (_, index) => `    "Leaf ${index}": ${index + 1}`).join("\n")}`;
+  await replaceSource(page, responsiveTreemap);
+  await waitForSource(page, responsiveTreemap);
+  await waitForSemanticMode(page, "Treemap · editable · form");
+  await closeFlyout(page, "source");
+  const treemapPanel = page.getByTestId("treemap-editor-controls");
+  await treemapPanel.waitFor({ state: "visible", timeout: 15_000 });
+  await resetFixedWorkspaceOrigin(page, `${label} Treemap visible panel`);
+  await assertContainedInViewport(
+    page,
+    treemapPanel,
+    `${label} Treemap semantic panel`,
+  );
+  const treemapGeometry = await treemapPanel.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+  }));
+  assert(
+    treemapGeometry.scrollHeight > treemapGeometry.clientHeight,
+    `${label} Treemap panel did not provide internal scrolling: ${JSON.stringify(treemapGeometry)}.`,
+  );
+  const treemapAdd = treemapPanel.getByRole("button", {
+    name: "Add node",
+    exact: true,
+  });
+  await scrollErControlIntoView(treemapAdd);
+  await assertTouchTarget(
+    page,
+    treemapAdd,
+    `${label} Treemap add-node control`,
+  );
+  await treemapAdd.focus();
+  assert(
+    await treemapAdd.evaluate((element) => document.activeElement === element),
+    `${label} Treemap add node was not keyboard focusable.`,
+  );
+  const lastTreemapDelete = treemapForm(treemapPanel, [
+    "Portfolio",
+    "Leaf 9",
+  ]).getByLabel(
+    `Delete ${treemapControlLabel(["Portfolio", "Leaf 9"])} subtree containing 1 node`,
+  );
+  await checkLastAction(lastTreemapDelete, 'Treemap');
+  await treemapPanel.getByLabel("New Treemap node label").fill("Mobile");
+  await treemapPanel.getByLabel("New Treemap node value").fill("11");
+  await assertAndClickBoardControl(
+    page,
+    treemapAdd,
+    `${label} Treemap real mutation`,
+  );
+  const treemapAdded = `${responsiveTreemap}\n    "Mobile": 11`;
+  await ensureSourceFlyoutOpen(page);
+  await expect
+    .poll(() => canonicalSource(page), { timeout: 15_000 })
+    .toBe(treemapAdded);
+  await closeFlyout(page, "source");
+  const leafZero = treemapForm(treemapPanel, ["Portfolio", "Leaf 0"]);
+  const leafZeroValue = leafZero.getByLabel(
+    `${treemapControlLabel(["Portfolio", "Leaf 0"])} value`,
+  );
+  await scrollErControlIntoView(leafZeroValue);
+  await leafZeroValue.fill("-1");
+  await assertAndClickBoardControl(
+    page,
+    leafZero.getByRole("button", { name: "Save", exact: true }),
+    `${label} Treemap invalid numeric no-write`,
+  );
+  const treemapError = treemapPanel.getByRole("alert");
+  const responsiveTreemapBanner = treemapError;
+  await expect(treemapError).toHaveText(
+    "Treemap values must be finite numbers greater than zero.",
+  );
+  await expect(responsiveTreemapBanner).toContainText(
+    "Treemap values must be finite numbers greater than zero.",
+  );
+  await scrollErControlIntoView(responsiveTreemapBanner);
+  await saveScreenshot(page, `${label}-Treemap-rejected`);
+  await assertCompactErrorToolbarAndRecovery(
+    page,
+    responsiveTreemapBanner,
+    leafZero.getByRole('button', { name: 'Save', exact: true }),
+    `${label} Treemap`,
+  );
+  await expect(leafZeroValue).toHaveValue("-1");
+  await ensureSourceFlyoutOpen(page);
+  await expect
+    .poll(() => canonicalSource(page), { timeout: 15_000 })
+    .toBe(treemapAdded);
+  await closeFlyout(page, "source");
+  await leafZeroValue.fill("1");
+  await assertAndClickBoardControl(
+    page,
+    leafZero.getByRole("button", { name: "Save", exact: true }),
+    `${label} Treemap recovery`,
+  );
+  await expect(treemapError).toHaveCount(0);
+  await expect(responsiveTreemapBanner).toHaveCount(0);
+  await saveScreenshot(page, `${label}-Treemap-recovered`);
+  if (label.startsWith('mobile-390') || label.startsWith('mobile-320')) {
+    await assertNormalMobileOverlayToolbar(page, `${label} Treemap error recovery`);
+  }
+  const treemapUndo = await focusCurrentDiagramCanvas(
+    page,
+    `${label} Treemap undo`,
+  );
+  await treemapUndo.press("ControlOrMeta+z");
+  await ensureSourceFlyoutOpen(page);
+  await expect
+    .poll(() => canonicalSource(page), { timeout: 15_000 })
+    .toBe(responsiveTreemap);
+  await closeFlyout(page, "source");
+  const advancedTreemap =
+    'treemap-beta\n  "Root":::important\n    "Leaf": 1';
+  await replaceSource(page, advancedTreemap);
+  await waitForSource(page, advancedTreemap);
+  await expect
+    .poll(() => page.getByTestId("diagram-mode").textContent(), {
+      timeout: 15_000,
+    })
+    .toBe("Treemap · source only");
+  await closeFlyout(page, "source");
+  await expect(treemapPanel).toHaveCount(0);
+  await resetFixedWorkspaceOrigin(page, `${label} Venn`);
+  const responsiveVenn = `venn-beta\n${["A", "B", "C", "D", "E", "F"].map((name, index) => `  set ${name}: ${index + 2}`).join("\n")}\n  union A, B: 1\n  union C, D: 1\n  union E, F: 1`;
+  await replaceSource(page, responsiveVenn);
+  await waitForSource(page, responsiveVenn);
+  await waitForSemanticMode(page, "Venn · editable · form");
+  await closeFlyout(page, "source");
+  const vennPanel = page.getByTestId("venn-editor-controls");
+  await vennPanel.waitFor({ state: "visible", timeout: 15_000 });
+  await resetFixedWorkspaceOrigin(page, `${label} Venn visible panel`);
+  await assertContainedInViewport(
+    page,
+    vennPanel,
+    `${label} Venn semantic panel`,
+  );
+  const vennGeometry = await vennPanel.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+  }));
+  assert(
+    vennGeometry.scrollHeight > vennGeometry.clientHeight,
+    `${label} Venn panel did not provide internal scrolling: ${JSON.stringify(vennGeometry)}.`,
+  );
+  const vennAdd = vennPanel.getByRole("button", {
+    name: "Add subset",
+    exact: true,
+  });
+  await scrollErControlIntoView(vennAdd);
+  await assertTouchTarget(page, vennAdd, `${label} Venn authored-set control`);
+  await vennAdd.focus();
+  assert(
+    await vennAdd.evaluate((element) => document.activeElement === element),
+    `${label} Venn add subset was not keyboard focusable.`,
+  );
+  const lastVennDelete = vennPanel
+    .getByRole("form", { name: "Venn overlap E and F", exact: true })
+    .getByLabel("Delete Venn overlap E and F");
+  await checkLastAction(lastVennDelete, 'Venn');
+  await vennPanel.getByLabel("New Venn set id").fill("G");
+  await vennPanel.getByLabel("New Venn subset value").fill("8");
+  await assertAndClickBoardControl(
+    page,
+    vennAdd,
+    `${label} Venn real authored-set mutation`,
+  );
+  const vennAdded = responsiveVenn.replace(
+    "  union A, B: 1",
+    "  set G: 8\n  union A, B: 1",
+  );
+  await ensureSourceFlyoutOpen(page);
+  await expect
+    .poll(() => canonicalSource(page), { timeout: 15_000 })
+    .toBe(vennAdded);
+  await closeFlyout(page, "source");
+  await vennPanel.getByLabel("New Venn set id").fill("H");
+  const newVennValue = vennPanel.getByLabel("New Venn subset value");
+  await newVennValue.fill("-1");
+  await assertAndClickBoardControl(
+    page,
+    vennAdd,
+    `${label} Venn invalid numeric no-write`,
+  );
+  const vennError = vennPanel.getByRole("alert");
+  const responsiveVennBanner = vennError;
+  await expect(vennError).toHaveText(
+    "Venn base set values must be finite numbers greater than zero.",
+  );
+  await expect(responsiveVennBanner).toContainText(
+    "Venn base set values must be finite numbers greater than zero.",
+  );
+  await scrollErControlIntoView(responsiveVennBanner);
+  await saveScreenshot(page, `${label}-Venn-rejected`);
+  await assertCompactErrorToolbarAndRecovery(page, responsiveVennBanner, vennAdd, `${label} Venn`);
+  await expect(newVennValue).toHaveValue("-1");
+  await ensureSourceFlyoutOpen(page);
+  await expect
+    .poll(() => canonicalSource(page), { timeout: 15_000 })
+    .toBe(vennAdded);
+  await closeFlyout(page, "source");
+  await newVennValue.fill("9");
+  await assertAndClickBoardControl(page, vennAdd, `${label} Venn recovery`);
+  await expect(vennError).toHaveCount(0);
+  await expect(responsiveVennBanner).toHaveCount(0);
+  await saveScreenshot(page, `${label}-Venn-recovered`);
+  if (label.startsWith('mobile-390') || label.startsWith('mobile-320')) {
+    await assertNormalMobileOverlayToolbar(page, `${label} Venn error recovery`);
+  }
+  const vennUndo = await focusCurrentDiagramCanvas(page, `${label} Venn undo`);
+  await vennUndo.press("ControlOrMeta+z");
+  await vennUndo.press("ControlOrMeta+z");
+  await ensureSourceFlyoutOpen(page);
+  await expect
+    .poll(() => canonicalSource(page), { timeout: 15_000 })
+    .toBe(responsiveVenn);
+  await closeFlyout(page, "source");
+  const advancedVenn = "venn-beta\n  title Advanced\n  set A: 1";
+  await replaceSource(page, advancedVenn);
+  await waitForSource(page, advancedVenn);
+  await expect
+    .poll(() => page.getByTestId("diagram-mode").textContent(), {
+      timeout: 15_000,
+    })
+    .toBe("Venn · source only");
+  await closeFlyout(page, "source");
+  await expect(vennPanel).toHaveCount(0);
+  await overlayToggle.scrollIntoViewIfNeeded();
+  await assertTouchTarget(
+    page,
+    overlayToggle,
+    `${label} closed overlay toggle after Treemap/Venn panel scroll`,
+  );
 }
 
 async function waitForPhoneLayout(page: Page): Promise<void> {
@@ -7406,8 +7571,16 @@ async function expectTouchCanvasControls(
 ): Promise<void> {
   const controls = page.getByTestId('canvas-controls-toolbar');
   await controls.waitFor({ state: 'visible', timeout: 15_000 });
-  for (const name of ['Zoom out', 'Zoom in', 'Fit diagram'] as const) {
-    await assertTouchTarget(page, page.getByRole('button', { name, exact: true }), `${label} ${renderer} ${name}`);
+  await expect.poll(() => controls.evaluate((bar) => {
+    const bounds = bar.getBoundingClientRect();
+    return bar.scrollWidth <= bar.clientWidth && bounds.left >= 0 && bounds.right <= window.innerWidth
+      && [...bar.querySelectorAll('button')].every((button) => {
+        const rect = button.getBoundingClientRect();
+        return rect.left >= bounds.left && rect.right <= bounds.right && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+      });
+  }), { message: `${label} ${renderer} must expose the whole history and camera row without scrolling` }).toBe(true);
+  for (const name of ['Undo canvas change', 'Redo canvas change', 'Zoom out', 'Zoom in', 'Fit diagram'] as const) {
+    await assertTouchTarget(page, controls.getByRole('button', { name, exact: true }), `${label} ${renderer} ${name}`);
   }
   if (renderer === 'flowchart') {
     const addNode = page.getByRole('button', { name: 'Add flowchart node', exact: true });
@@ -7475,39 +7648,31 @@ async function expectTouchCanvasControls(
     assert(layout.forms.every((form) => form.horizontallyContained),
       `${label} sequence forms escaped their scroll panel horizontally: ${JSON.stringify(layout)}.`);
     if (label === 'mobile-landscape') {
-      let safeLane: { controlsTop: number; editorBottom: number; editorTop: number; footerTop?: number; safeTop: number; scrollPaddingBottom: string; scrollPaddingTop: string } | null = null;
-      await expect.poll(async () => {
-        safeLane = await page.getByTestId('diagram-canvas').evaluate((canvas) => {
-        const style = getComputedStyle(canvas);
-        const safeTop = Number.parseFloat(style.getPropertyValue('--overlay-toolbar-safe-top'));
+      await expect.poll(() => page.getByTestId('diagram-canvas').evaluate((canvas) => {
+        const safeTop = Number.parseFloat(getComputedStyle(canvas).getPropertyValue('--overlay-toolbar-safe-top'));
         const editorElement = canvas.parentElement?.querySelector<HTMLElement>('[data-testid="sequence-editor-controls"]');
         const controls = canvas.querySelector<HTMLElement>('[data-testid="canvas-controls-toolbar"]');
         if (!editorElement || !controls || !Number.isFinite(safeTop) || safeTop <= 0) return null;
-        const canvasBounds = canvas.getBoundingClientRect();
-        const editorBounds = editorElement.getBoundingClientRect();
-        const controlsBounds = controls.getBoundingClientRect();
-        const footerBounds = document.querySelector<HTMLElement>('[data-testid="workspace-footer"]')?.getBoundingClientRect();
+        const bounds = editorElement.getBoundingClientRect();
+        const style = getComputedStyle(editorElement);
+        const footer = document.querySelector<HTMLElement>('[data-testid="workspace-footer"]');
         return {
-          controlsTop: controlsBounds.top,
-          editorBottom: editorBounds.bottom,
-          editorTop: editorBounds.top - canvasBounds.top,
-          footerTop: footerBounds?.top,
-          safeTop,
-          scrollPaddingBottom: getComputedStyle(editorElement).scrollPaddingBottom,
-          scrollPaddingTop: getComputedStyle(editorElement).scrollPaddingTop,
+          belowTools: bounds.top >= canvas.getBoundingClientRect().top + safeTop - 1,
+          aboveControls: bounds.bottom <= Math.min(controls.getBoundingClientRect().top,
+            footer?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY) - 1,
+          roomForAction: bounds.height >= 44,
+          compactPadding: style.paddingTop === style.getPropertyValue('--workspace-space-2').trim()
+            && style.paddingBottom === style.paddingTop,
+          scrollInsetBottom: Number.parseFloat(style.scrollPaddingBottom) > 0,
+          scrollInsetTop: Math.abs(Number.parseFloat(style.scrollPaddingTop) - safeTop) < 1,
         };
-        });
-        return safeLane;
-      }, {
-        message: `${label} sequence editor did not receive the measured overlay toolbar safe lane.`,
+      }), {
+        message: `${label} sequence editor did not reserve the measured toolbar lane.`,
         timeout: 5_000,
-      }).not.toBeNull();
-      assert(safeLane !== null
-        && safeLane.editorTop >= safeLane.safeTop - 1
-        && safeLane.editorBottom <= Math.min(safeLane.controlsTop, safeLane.footerTop ?? Number.POSITIVE_INFINITY) - 1
-        && Number.parseFloat(safeLane.scrollPaddingBottom) > 0
-        && Math.abs(Number.parseFloat(safeLane.scrollPaddingTop) - safeLane.safeTop) < 1,
-      `${label} sequence editor did not reserve the measured toolbar lane: ${JSON.stringify(safeLane)}.`);
+      }).toEqual({
+        belowTools: true, aboveControls: true, roomForAction: true,
+        compactPadding: true, scrollInsetBottom: true, scrollInsetTop: true,
+      });
       const beforeScroll = await editor.evaluate((element) => ({ clientHeight: element.clientHeight, scrollHeight: element.scrollHeight, scrollTop: element.scrollTop }));
       assert(beforeScroll.scrollHeight > beforeScroll.clientHeight,
         `${label} sequence editor did not expose overflow for lower controls: ${JSON.stringify(beforeScroll)}.`);
@@ -7853,6 +8018,14 @@ async function expectPhoneLiveCodingWorkspace(page: Page, label: string, diagram
     await expect(page.getByLabel('Overlay objects and layers', { exact: true })).toHaveCount(0);
   }
   await assertPhoneSurface(page, label, 'flowchart-restored');
+  if (label === 'mobile-landscape') {
+    await ensureOverlaySecondaryRail(page);
+    await expectScrollableTreePanels(page, label);
+    await replaceSource(page, FLOWCHART_FIXTURE);
+    await waitForSource(page, FLOWCHART_FIXTURE);
+    await closeFlyout(page, 'source');
+    await waitForCanvas(page, 'flowchart');
+  }
   console.log(`E2E phone ${label}: workspace-complete`);
 }
 
@@ -8252,6 +8425,40 @@ async function expectRevisionHistoryCollaboration(
       `Cancelling history preview changed primary state beyond the expected click-away deselection: expected=${JSON.stringify(localAfterPreviewClickAway)} after=${JSON.stringify(localAfterPreviewCancellation)}.`);
     assert(JSON.stringify(peerBeforePreview) === JSON.stringify(await snapshotLocalWorkspace(peer, 'peer after history preview cancellation')),
       'Cancelling history preview changed peer local state.');
+
+    // Keyboard activation, unlike a pointer click outside the canvas, preserves the sole selection.
+    const browserNode = page.locator('.react-flow__node[data-id="Browser"] .mermaid-flow-node');
+    await browserNode.press('Enter');
+    await expect(browserNode).toHaveAttribute('aria-pressed', 'true');
+    expect(await canonicalSelectedNodeIds(page)).toEqual(['Browser']);
+    await historicalItem.getByRole('button', { name: 'Preview', exact: true }).press('Enter');
+    await expect(page.getByTestId('history-preview-notice')).toBeVisible();
+    await expect(page.locator('.react-flow__node[data-id="Prior"]')).toBeVisible();
+    await expect(browserNode).toHaveAttribute('aria-pressed', 'true');
+    const enter = await browserNode.evaluateHandle((node) => {
+      const receipt = { bubbled: false, prevented: false };
+      window.addEventListener('keydown', (event) => {
+        receipt.bubbled = event.target === node && event.key === 'Enter';
+        receipt.prevented = event.defaultPrevented;
+      }, { once: true });
+      return receipt;
+    });
+    await browserNode.press('Enter');
+    expect(await enter.jsonValue(), 'Read-only Enter must reach the host unclaimed.').toEqual({ bubbled: true, prevented: false });
+    await enter.dispose();
+    await expect(page.getByRole('textbox', { name: 'Node label', exact: true })).toHaveCount(0);
+    expect(await canonicalSelectedNodeIds(page)).toEqual(['Browser']);
+    await browserNode.press('?');
+    const help = page.getByRole('dialog', { name: 'Canvas keyboard shortcuts', exact: true });
+    await expect(help).toContainText('Read-only');
+    await expect(help).not.toContainText(/C Connect|Edit selected node|Duplicate|H Hand/u);
+    await page.keyboard.press('Escape');
+    await expect(help).toHaveCount(0);
+    await expect(browserNode).toBeFocused();
+    await expect(page.getByTestId('history-preview-notice')).toBeVisible();
+    await verifiedClick(page, page.getByRole('button', { name: 'Cancel preview', exact: true }), 'leave keyboard history preview');
+    await expect(page.locator('.react-flow__node[data-id="Current"]')).toBeVisible();
+    assert(snapshotsMatch(sharedBeforePreview, observer.snapshot(target.id)), 'Keyboard history preview wrote canonical Yjs state.');
 
     const historyBeforeRestore = await mcp.listDiagramHistory(sessionId, target.id);
     const restoredActivityCountBeforeRestore = observer.snapshot(target.id).activity
@@ -8658,6 +8865,15 @@ async function expectWorkspaceOnboarding(browser: BrowserHarness, baseUrl: strin
   await visitWorkspace(page, baseUrl, room.sessionId, room.roomKey);
   const onboarding = page.getByTestId('workspace-onboarding');
   await expect(onboarding).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => onboarding.evaluate((card) => {
+    const bounds = card.getBoundingClientRect();
+    const pane = card.parentElement!.getBoundingClientRect();
+    const toolbar = document.querySelector('[data-testid="overlay-toolbar-primary"]')?.getBoundingClientRect();
+    const camera = document.querySelector('[data-testid="canvas-controls-toolbar"]')?.getBoundingClientRect();
+    return toolbar && camera && bounds.width <= 370 && bounds.top >= toolbar.bottom && bounds.bottom <= camera.top
+      && Math.abs(bounds.left + bounds.right - pane.left - pane.right) <= 1
+      && Math.abs(bounds.top + bounds.bottom - pane.top - pane.bottom) <= 1;
+  }), { message: 'Center the starter in the usable canvas without covering either toolbar' }).toBe(true);
   const sourceToggle = page.getByTestId('source-flyout-toggle');
   await verifiedClick(page, sourceToggle, 'open source while onboarding is visible');
   await expect(onboarding).toHaveCount(0);
@@ -8725,12 +8941,39 @@ async function expectWorkspaceOnboarding(browser: BrowserHarness, baseUrl: strin
     await verifiedClick(responsivePage, await templateMenuItem(responsiveTemplateMenu, 'Blank sheet'), `${label} create a blank diagram for onboarding`);
     const responsiveOnboarding = responsivePage.getByTestId('workspace-onboarding');
     await expect(responsiveOnboarding).toBeVisible({ timeout: 15_000 });
-    for (const action of await responsiveOnboarding.getByRole('button').all()) {
-      // The short landscape panel intentionally owns an internal scroll surface
-      // between the fixed toolbar and camera-control lanes. Each quick start
-      // must remain a real, reachable touch target within that surface.
-      await action.scrollIntoViewIfNeeded();
-      await assertTouchTarget(responsivePage, action, `${label} onboarding action`);
+    if (label === 'mobile-landscape') {
+      for (const width of [568, 480]) {
+        await responsivePage.setViewportSize({ width, height: 320 });
+        await expect(responsiveOnboarding).toBeHidden();
+        const source = responsivePage.getByTestId('source-flyout-toggle');
+        await assertTouchTarget(responsivePage, source, 'Source without passive starter');
+        await assertTouchTarget(responsivePage, responsivePage.getByTestId('create-diagram-tab'), 'New without passive starter');
+        await responsivePage.keyboard.press('Escape');
+        await saveScreenshot(responsivePage, `blank-short-${width}`);
+        await source.tap();
+        await expect(responsivePage.getByTestId('source-flyout')).toBeVisible();
+        await responsivePage.keyboard.press('Escape');
+        await expect(responsivePage.getByTestId('source-flyout')).toHaveCount(0);
+        await responsivePage.setViewportSize(viewport);
+        await expect(responsiveOnboarding).toBeVisible();
+      }
+    }
+    const sizes = label === 'mobile-landscape'
+      ? [{ width: 556, height: 355 }, { width: 740, height: 360 }, viewport]
+      : label === 'mobile-320' ? [{ width: 320, height: 568 }, viewport] : [viewport];
+    for (const size of sizes) {
+      await responsivePage.setViewportSize(size);
+      await expect(responsiveOnboarding).toBeVisible();
+      await expect(responsiveOnboarding).toHaveAccessibleName('Start a diagram');
+      const actions = responsiveOnboarding.getByRole('button');
+      await expect(actions).toHaveCount(5);
+      await expect.poll(() => responsiveOnboarding.evaluate((card) => (
+        card.scrollHeight <= card.clientHeight && card.scrollWidth <= card.clientWidth
+      )), { message: `Starter actions should fit at ${size.width}×${size.height} without scrolling.` }).toBe(true);
+      for (const action of await actions.all()) {
+        await assertTouchTarget(responsivePage, action, `${label} onboarding action at ${size.width}×${size.height}`);
+      }
+      if (size !== viewport) await saveScreenshot(responsivePage, `blank-compact-${size.width}`);
     }
     const [panel, canvasControls, overlayToolbar] = await Promise.all([
       responsiveOnboarding.boundingBox(),
@@ -8840,6 +9083,7 @@ async function validateWorkspaceUx(): Promise<void> {
         await waitForCanvas(toolbarPage, 'flowchart');
         await closeFlyout(toolbarPage, 'source');
         await expectToolbarConnectSelectionBoundary(toolbarPage);
+        await expectFlowchartKeyboardEditing(toolbarPage);
         await expectHandToolDoesNotActivateFlowTargets(toolbarPage);
         await expectOverlayPointerKeyboardOwnership(toolbarPage);
         await expectShortcutsDialogKeyboardBehavior(toolbarPage);
@@ -8892,6 +9136,7 @@ async function validateWorkspaceUx(): Promise<void> {
         await closeFlyout(productionToolbarPage, 'source');
         console.log('E2E toolbar suite: connect selection boundary');
         await expectToolbarConnectSelectionBoundary(productionToolbarPage);
+        await expectFlowchartKeyboardEditing(productionToolbarPage);
         console.log('E2E toolbar suite: hand flow targets');
         await expectHandToolDoesNotActivateFlowTargets(productionToolbarPage);
         console.log('E2E toolbar suite: overlay pointer/keyboard ownership');

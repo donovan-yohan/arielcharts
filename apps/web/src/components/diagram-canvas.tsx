@@ -1042,6 +1042,46 @@ function canHandleCanvasWheel(target: EventTarget | null, root: HTMLDivElement):
   return !target.closest(CANVAS_WHEEL_EXCLUSION_SELECTOR);
 }
 
+function CanvasShortcutHelp({ canEditOverlay, canEditStructure, hasPersistedLayout, readOnly }: {
+  canEditOverlay: boolean;
+  canEditStructure: boolean;
+  hasPersistedLayout: boolean;
+  readOnly: boolean;
+}) {
+  const mod = getPlatformModifierLabel();
+  return <>
+    <h2>Keyboard shortcuts</h2>
+    <p>{readOnly ? 'Read-only preview.' : 'Focus the canvas to use shortcuts outside text fields.'}</p>
+    <section>
+      <h3>Canvas</h3>
+      {!readOnly ? <p>{getCanvasToolShortcutSummary('canvas')} · Escape Exit tool</p> : null}
+      <p>Space+drag Pan · +/− Canvas zoom · Hold {mod} for browser zoom</p>
+      <p>F or Shift+1 Fit Mermaid diagram · ? Show shortcuts</p>
+      <p>Shift+2 Fit selection in the focused layer, or fit the diagram</p>
+      {!readOnly ? <p>{mod}+Z Undo · {mod}+Shift+Z or {mod}+Y Redo</p> : null}
+    </section>
+    {canEditStructure ? <section>
+      <h3>Flowchart</h3>
+      <p>N Add node · {getCanvasToolShortcutSummary('flowchart')} · Escape Cancel connection{hasPersistedLayout ? ' · S Simplify layout' : ''}</p>
+      <p>Enter Select node · Enter again or F2 Edit selected node</p>
+      <p>{mod}+A Select all nodes · {mod}+C Copy · {mod}+V Paste</p>
+      <p>{mod}+G Group · {mod}+Shift+G Ungroup</p>
+    </section> : null}
+    {canEditOverlay ? <section>
+      <h3>Overlay</h3>
+      <p>{getCanvasToolShortcutSummary('overlay')}</p>
+      <p>More canvas tools: Sticky note and Highlighter (no shortcut)</p>
+      <p>With overlay focus: {mod}+A Select all visible unlocked overlays · {mod}+D Duplicate</p>
+      <p>In Select: Delete/Backspace Delete · Arrow Nudge 1 · Shift+Arrow Nudge 10</p>
+      <p>Text, notes and shape labels: Enter Edit text · Escape Commit text edit</p>
+    </section> : null}
+    <section>
+      <h3>Diagram tabs</h3>
+      <p>Left/Right Previous or next · Home/End First or last</p>
+    </section>
+  </>;
+}
+
 export function DiagramCanvas({
   emptyMessage = 'Start from a template, or open Source to write Mermaid.',
   emptyState = null,
@@ -1477,19 +1517,24 @@ export function DiagramCanvas({
   const [isPanning, setIsPanning] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
   const spacePressedRef = useRef(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [shortcutsOrigin, setShortcutsOrigin] = useState<{ element: HTMLElement; nodeId?: string } | null>(null);
+  const shortcutsOpen = shortcutsOrigin !== null;
   const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
   const [overlaySelectionRequest, setOverlaySelectionRequest] = useState<{ id: number; objectIds: readonly string[] } | null>(null);
   const overlaySelectionRequestIdRef = useRef(0);
-  const shortcutsOriginRef = useRef<HTMLElement | null>(null);
-  const shortcutsOriginNodeIdRef = useRef<string | null>(null);
-  const shortcutsDialogRef = useRef<HTMLDivElement | null>(null);
-  const restoreShortcutsFocusRef = useRef(false);
+  const shortcutsDialogRef = useRef<HTMLDialogElement>(null);
   const suppressCanvasRovingFocusRef = useRef(0);
-  const closeShortcuts = useCallback(() => {
-    restoreShortcutsFocusRef.current = true;
-    setShortcutsOpen(false);
-  }, []);
+  const closeShortcuts = () => {
+    if (!shortcutsOrigin) return;
+    // Native close restores focus synchronously; don't rove a canvas origin to node 0.
+    suppressCanvasRovingFocusRef.current = Date.now();
+    shortcutsDialogRef.current?.close();
+    const { element, nodeId } = shortcutsOrigin;
+    const target = nodeId ? nodeButtonRefs.current.get(nodeId) ?? element : element;
+    if (target.isConnected) target.focus({ preventScroll: true });
+    if (document.activeElement !== target) containerRef.current?.focus({ preventScroll: true });
+    setShortcutsOrigin(null);
+  };
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [editingLabel, setEditingLabel] = useState('');
   const [editingSequenceTarget, setEditingSequenceTarget] = useState<SequenceSvgTextTarget | null>(null);
@@ -2531,13 +2576,7 @@ export function DiagramCanvas({
         )
         : false;
 
-      if (shortcutsOpen) {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          closeShortcuts();
-        }
-        return;
-      }
+      if (shortcutsOpen) return;
 
       if (event.key === 'Escape' && ownsEscape) {
         setShapePickerOpen(false);
@@ -2576,10 +2615,10 @@ export function DiagramCanvas({
       if (!isModifierShortcut && canvasOwnsSingleKeyFocus && event.key === '?') {
         event.preventDefault();
         const origin = event.target instanceof HTMLElement ? event.target : canvas;
-        shortcutsOriginRef.current = origin;
-        const originNode = origin?.closest<HTMLElement>('.mermaid-flow-node, .diagram-node-target');
-        shortcutsOriginNodeIdRef.current = [...nodeButtonRefs.current.entries()].find(([, element]) => element === originNode)?.[0] ?? null;
-        setShortcutsOpen(true);
+        if (!origin) return;
+        const node = origin.closest('.mermaid-flow-node, .diagram-node-target');
+        const nodeId = node ? [...nodeButtonRefs.current].find(([, element]) => element === node)?.[0] : undefined;
+        setShortcutsOrigin({ element: origin, nodeId });
         return;
       }
       if (canvasOwnsSingleKeyFocus && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && (event.code === 'Digit1' || event.code === 'Digit2')) {
@@ -2715,41 +2754,10 @@ export function DiagramCanvas({
       window.removeEventListener('keyup', handleSpaceKeyUpCapture, true);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [canEditStructure, closeShortcuts, copySelectedNodes, fitBoundsToViewport, fitToDiagram, graph, hasPersistedLayout, nodeById, onAddNode, onCanvasToolChange, onDeleteEdge, onDeleteNodes, onRedo, onUndo, onUngroupNodes, pasteClipboard, readOnly, selectedBounds, selectedCurrentEdgeIdentity, selection, setSelection, shortcutsOpen, simplifyLayout, zoomCanvas]);
+  }, [canEditStructure, copySelectedNodes, fitBoundsToViewport, fitToDiagram, graph, hasPersistedLayout, nodeById, onAddNode, onCanvasToolChange, onDeleteEdge, onDeleteNodes, onRedo, onUndo, onUngroupNodes, pasteClipboard, readOnly, selectedBounds, selectedCurrentEdgeIdentity, selection, setSelection, shortcutsOpen, simplifyLayout, zoomCanvas]);
 
-  useEffect(() => {
-    if (shortcutsOpen) {
-      const frame = window.requestAnimationFrame(() => {
-        shortcutsDialogRef.current?.querySelector<HTMLElement>('button')?.focus();
-      });
-      return () => window.cancelAnimationFrame(frame);
-    }
-    if (!restoreShortcutsFocusRef.current) return;
-    restoreShortcutsFocusRef.current = false;
-    const origin = shortcutsOriginRef.current;
-    const originNodeId = shortcutsOriginNodeIdRef.current;
-    let settleNodeFrame: number | null = null;
-    const restoreFocus = () => {
-      const currentNodeOrigin = originNodeId ? nodeButtonRefs.current.get(originNodeId) ?? null : null;
-      const restoreTarget = currentNodeOrigin?.isConnected ? currentNodeOrigin : origin;
-      // Any deliberate keyboard-driven restore must not trigger container roving
-      // (e.g. an overlay-object origin would otherwise fall through to node 0).
-      // Time-windowed so the restore's own (bubbled) focus event does not
-      // consume the suppression before late unmount-churn refocus lands.
-      suppressCanvasRovingFocusRef.current = Date.now();
-      if (restoreTarget?.isConnected) restoreTarget.focus({ preventScroll: true });
-      if (document.activeElement !== restoreTarget) {
-        containerRef.current?.focus({ preventScroll: true });
-      }
-    };
-    const frame = window.requestAnimationFrame(() => {
-      restoreFocus();
-      if (originNodeId) settleNodeFrame = window.requestAnimationFrame(restoreFocus);
-    });
-    return () => {
-      window.cancelAnimationFrame(frame);
-      if (settleNodeFrame !== null) window.cancelAnimationFrame(settleNodeFrame);
-    };
+  useLayoutEffect(() => {
+    if (shortcutsOpen) shortcutsDialogRef.current?.showModal();
   }, [shortcutsOpen]);
 
   useEffect(() => {
@@ -3614,6 +3622,7 @@ export function DiagramCanvas({
 
   const handleNodeKeyDown = useCallback((nodeId: string, event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing || event.key === 'Process') return;
+    if (readOnly && event.key === 'Enter') return;
     if (event.key === 'ArrowUp') {
       event.preventDefault();
       moveFocus(nodeId, 'up');
@@ -3634,7 +3643,7 @@ export function DiagramCanvas({
       event.preventDefault();
       event.stopPropagation();
       const node = nodeById.get(nodeId);
-      if (node && !readOnly) openNodeEditor(node);
+      if (node) openNodeEditor(node);
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       handleNodeClick(nodeId, false);
@@ -3728,10 +3737,43 @@ export function DiagramCanvas({
         position: 'relative',
       } as CSSProperties}
     >
+    {shortcutsOpen ? (
+      <dialog
+        aria-label="Canvas keyboard shortcuts"
+        aria-modal="true"
+        className="modal-backdrop workspace-shortcuts-backdrop"
+        data-canvas-selection-preserving="true"
+        data-testid="shortcuts-dialog-backdrop"
+        onCancel={(event) => { event.preventDefault(); closeShortcuts(); }}
+        onClick={(event) => { if (event.target === event.currentTarget) closeShortcuts(); }}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            closeShortcuts();
+          } else if (event.key === 'Tab') {
+            event.preventDefault();
+            event.currentTarget.querySelector('button')?.focus();
+          }
+        }}
+        ref={shortcutsDialogRef}
+      >
+        <div className="modal-dialog workspace-shortcuts-dialog">
+          <WorkspaceButton aria-label="Close keyboard shortcuts" onClick={closeShortcuts} style={{ float: 'right' }} type="button">Close</WorkspaceButton>
+          <CanvasShortcutHelp
+            canEditOverlay={!readOnly && overlay?.scene.version === 1 && !overlay.readOnly}
+            canEditStructure={canEditStructure}
+            hasPersistedLayout={hasPersistedLayout}
+            readOnly={readOnly}
+          />
+        </div>
+      </dialog>
+    ) : null}
     <div
       aria-label="Interactive diagram canvas"
       className="diagram-canvas"
-      data-panning={spacePressed || handActive || isPanning || undefined}
+      data-panning={spacePressed || isPanning || undefined}
+      data-pan-dragging={isPanning || undefined}
       data-overlay-toolbar-safe-top={hasOverlayToolbarSafeLane || undefined}
       data-selected-node-ids={getCanonicalSelectionAttribute(selection)}
       data-testid="diagram-canvas"
@@ -3775,41 +3817,6 @@ export function DiagramCanvas({
       style={{ cursor: canvasCursor }}
       tabIndex={0}
     >
-      {shortcutsOpen ? (
-        <div
-          data-testid="shortcuts-dialog-backdrop"
-          onClick={(event) => { if (event.target === event.currentTarget) closeShortcuts(); }}
-          className="modal-backdrop"
-        >
-          <div
-            aria-label="Canvas keyboard shortcuts"
-            aria-modal="true"
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                closeShortcuts();
-                return;
-              }
-              if (event.key !== 'Tab') return;
-              const focusable = [...event.currentTarget.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((element) => !element.hasAttribute('disabled'));
-              const edge = event.shiftKey ? focusable[0] : focusable.at(-1);
-              if (edge && document.activeElement === edge) { event.preventDefault(); (event.shiftKey ? focusable.at(-1) : focusable[0])?.focus(); }
-            }}
-            ref={shortcutsDialogRef}
-            role="dialog"
-            className="modal-dialog workspace-shortcuts-dialog"
-          >
-            <WorkspaceButton aria-label="Close keyboard shortcuts" onClick={closeShortcuts} style={{ float: 'right' }} type="button">Close</WorkspaceButton>
-            <h2>Keyboard shortcuts</h2>
-            {([
-              ['Overlay', `${getCanvasToolShortcutSummary(['connect'])} · ${getPlatformModifierLabel()}+A Select all visible unlocked overlays · ${getPlatformModifierLabel()}+D Duplicate · Delete/Backspace Delete · Arrow Nudge 1 · Shift+Arrow Nudge 10 · Enter Edit text · Escape Commit text edit`],
-              ['Mermaid', `C Connect · Enter Edit selected node · F2 Edit · ${getPlatformModifierLabel()}+Z Undo · ${getPlatformModifierLabel()}+Shift+Z Redo`],
-              ['Navigation', 'Space+drag Pan · Shift+1 Fit all · Shift+2 Fit selection · +/− Canvas zoom · Browser zoom remains Cmd/Ctrl +/−'],
-              ['Tabs', 'Left/Right Previous or next · Home/End First or last'],
-            ] as const).map(([group, bindings]) => <section key={group}><h3>{group}</h3><p>{bindings}</p></section>)}
-          </div>
-        </div>
-      ) : null}
       <div
         aria-hidden="true"
         className="canvas-dot-grid"
@@ -4136,11 +4143,7 @@ export function DiagramCanvas({
                 pasteClipboard();
               }}><ClipboardPaste size={18} /></ToolbarIconButton>
             ) : null}
-            <ToolbarIconButton label="Keyboard shortcuts" shortcut="?" onClick={() => {
-              shortcutsOriginRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : containerRef.current;
-              shortcutsOriginNodeIdRef.current = null;
-              setShortcutsOpen(true);
-            }}><HelpCircle size={18} /></ToolbarIconButton>
+            <ToolbarIconButton label="Keyboard shortcuts" shortcut="?" onClick={(event) => setShortcutsOrigin({ element: event.currentTarget })}><HelpCircle size={18} /></ToolbarIconButton>
           </>}
           controlsSafeBottom={semanticControlsSafeBottom}
           onFitSelection={(bounds) => { if (bounds) fitBoundsToViewport(bounds, true); else fitToDiagram(true); }}
@@ -4162,7 +4165,7 @@ export function DiagramCanvas({
       />
 
       <LaserPointerLayer
-        local={localLaser}
+        local={mode === 'laser' ? localLaser : null}
         localParticipant={localParticipant}
         remote={remoteCanvasPresence}
         transform={{ x: viewport.panX, y: viewport.panY, zoom: viewport.zoom }}

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchBrowserHarness } from './e2e/support/browser.ts';
 import { withOwnedServices } from './e2e/support/owned-services.ts';
-import { createDiagramFromTemplate, closeFlyout, replaceSource, canonicalSource, ensureSourceFlyoutOpen, renameActiveDiagram } from './e2e/support/workspace.ts';
+import { API_SEQUENCE_FIXTURE, createDiagramFromTemplate, closeFlyout, replaceSource, canonicalSource, ensureSourceFlyoutOpen, renameActiveDiagram, waitForSource } from './e2e/support/workspace.ts';
 import { assertHitTarget } from './e2e/support/interactions.ts';
 import { MERMAID_DIAGRAM_FAMILIES, EXTERNAL_MERMAID_PLUGIN_FAMILIES } from './packages/shared/src/mermaid-diagram-catalog.ts';
 const out = process.env.AUDIT_OUTPUT ?? join(tmpdir(), 'arielcharts-journey-audit');
@@ -32,6 +32,55 @@ async function assertNativeAnatomy(page: Page, panelId: string, touch: boolean) 
   }, touch);
   expect(evidence.failures, panelId).toEqual([]); return evidence.controls;
 }
+async function inspectSequenceRecords(page: Page) {
+  await replaceSource(page, API_SEQUENCE_FIXTURE);
+  await waitForSource(page, API_SEQUENCE_FIXTURE);
+  await closeFlyout(page, 'source');
+  const panel = page.getByTestId('sequence-editor-controls');
+  const summary = panel.locator('summary').filter({ hasText: 'Sequence items' });
+  await summary.scrollIntoViewIfNeeded();
+  await assertHitTarget(page, summary, 'Expand sequence records');
+  await summary.click();
+  const records = panel.locator('details[open] [data-workspace-record]');
+  await expect(records.first()).toHaveAccessibleName('Sequence participant Browser (Browser)');
+  await expect(records.last()).toHaveAccessibleName('Sequence message 6: Gateway to Browser');
+  await records.first().scrollIntoViewIfNeeded();
+  const firstTop = await panel.evaluate((element) => element.scrollTop);
+  await page.screenshot({ path: `${out}/engineering-sequence-first-record.png` });
+  const action = records.last().locator('button:enabled').last();
+  await action.scrollIntoViewIfNeeded();
+  await action.focus();
+  await expect(action).toBeFocused();
+  expect(await panel.evaluate((element) => element.scrollTop)).toBeGreaterThan(firstTop);
+  await assertHitTarget(page, action, 'Last expanded sequence record');
+  await expect(action).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: `${out}/engineering-sequence-last-record.png` });
+  await summary.click();
+  await expect(records).toHaveCount(0);
+}
+
+async function inspectDiagnosticScroll(page: Page) {
+  const stack = page.getByTestId('workspace-feedback-stack');
+  const parse = page.getByTestId('parse-error-banner');
+  const mutation = page.getByTestId('mutation-error-banner');
+  const camera = () => page.locator('.diagram-canvas-svg').locator('..').evaluate((layer) => (layer as HTMLElement).style.transform);
+  const transform = await camera();
+  expect(transform).toContain('scale(');
+  await expect(parse).toBeInViewport({ ratio: 1 });
+  await expect(mutation.locator('span')).toContainText('greater than or equal to zero');
+  const overflow = await stack.evaluate((el) => el.scrollHeight - el.clientHeight);
+  expect(overflow).toBeGreaterThan(0);
+  await stack.hover();
+  await page.mouse.wheel(0, overflow);
+  await expect.poll(() => stack.evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(overflow - 1);
+  await expect(mutation).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: `${out}/engineering-constrained-errors-end.png` });
+  await page.mouse.wheel(0, -overflow);
+  await expect.poll(() => stack.evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(parse).toBeInViewport({ ratio: 1 });
+  expect(await camera()).toBe(transform);
+}
+
 async function assertTabActions(page: Page) {
   for (const width of [390, 320, 1440]) {
     await page.setViewportSize({ width, height: 844 });
@@ -49,6 +98,7 @@ async function assertTabActions(page: Page) {
     await deletion.click();
     const confirmation = page.getByRole('dialog', { name: /^Delete “Phone scratchpad”/ });
     await expect(confirmation).toBeVisible();
+    await page.screenshot({ path: `${out}/engineering-delete-dialog-${width}.png` });
     await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(page.getByRole('tab')).toHaveCount(before);
     await deletion.click();
@@ -97,6 +147,7 @@ async function localJourney(base: string, serverUrl: string) {
       await page.setViewportSize({ width: 390, height: 844 }); await page.emulateMedia({ colorScheme: 'dark' });
       families.push({ family: family.id, theme: 'dark', width: 390, controls: await assertNativeAnatomy(page, panelId, true) });
       if (['er', 'sequence', 'wardley', 'c4', 'block', 'zenuml'].includes(id)) await page.screenshot({ path: `${out}/engineering-${id}-mobile-dark.png` });
+      if (id === 'sequence') await inspectSequenceRecords(page);
       if (id === 'er') { await page.emulateMedia({ colorScheme: 'light' }); await page.screenshot({ path: `${out}/engineering-er-mobile-light.png` }); }
     }
     await writeFile(`${out}/engineering-family-anatomy.json`, JSON.stringify(families, null, 2));
@@ -140,9 +191,29 @@ async function localJourney(base: string, serverUrl: string) {
       left.left < right.right && left.right > right.left && left.top < right.bottom && left.bottom > right.top;
     expect(intersects(geometry.inspector, geometry.parse), 'Inspector must not cover the parse diagnostic').toBe(false);
     expect(intersects(geometry.inspector, geometry.mutation), 'Inspector must not cover an independent mutation diagnostic').toBe(false);
-    await page.screenshot({ path: `${out}/engineering-constrained-errors-inspector-light.png` });
+    await inspectDiagnosticScroll(page);
     await page.getByRole('button', { name: 'Close objects and layers', exact: true }).click();
     await page.getByTestId('overlay-toolbar-more-toggle').click();
+    const repaired = 'pie\n"A" : 1';
+    await replaceSource(page, repaired);
+    await expect.poll(() => canonicalSource(page)).toBe(repaired);
+    await expect(page.getByTestId('source-parse-status')).toHaveCount(0);
+    await closeFlyout(page, 'source');
+    await expect(page.getByTestId('pie-editor-controls')).toBeVisible();
+    await expect(page.getByTestId('parse-error-banner')).toHaveCount(0);
+    const pie = page.getByTestId('pie-editor-controls');
+    await pie.getByLabel('New Pie slice label', { exact: true }).fill('Recovered');
+    await pie.getByLabel('New Pie slice value', { exact: true }).fill('3');
+    const addSlice = pie.getByRole('button', { name: 'Add slice', exact: true });
+    await addSlice.scrollIntoViewIfNeeded();
+    await assertHitTarget(page, addSlice, 'Submit corrected Pie value');
+    await addSlice.click();
+    await expect(page.getByTestId('mutation-error-banner')).toHaveCount(0);
+    await expect(pie.getByRole('alert')).toHaveCount(0);
+    await ensureSourceFlyoutOpen(page);
+    await expect.poll(() => canonicalSource(page)).toContain('"Recovered" : 3');
+    await closeFlyout(page, 'source');
+    await page.screenshot({ path: `${out}/engineering-diagnostics-recovered.png` });
     await page.setViewportSize({ width: 390, height: 844 });
     await createDiagramFromTemplate(page, 'Blank sheet'); await replaceSource(page, 'invalid first source');
     await expect(page.getByTestId('source-parse-status')).toContainText('Preview unavailable');

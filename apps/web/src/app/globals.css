@@ -1236,27 +1236,31 @@ code {
   flex: 1 1 100%;
 }
 
+.workspace-onboarding-lane {
+  position: absolute;
+  inset: max(16px, var(--overlay-toolbar-safe-top, 0px)) 16px 80px;
+  z-index: 18;
+  pointer-events: none;
+  container: onboarding / size;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+}
+
 .workspace-onboarding {
+  pointer-events: auto;
   background: color-mix(in srgb, var(--control-surface) 96%, transparent);
   border: 1px solid var(--control-border);
   border-radius: 14px;
   box-shadow: 0 12px 30px color-mix(in srgb, #000 20%, transparent);
   display: grid;
   gap: 12px;
-  left: 50%;
-  /* Center within the free band below the measured overlay-toolbar lane and
-     cap the card to that band, so an expanded More lane can never cover it
-     even when the band is shorter than the card. When no toolbar is mounted,
-     keep a small top gutter. */
-  top: calc(var(--overlay-toolbar-safe-top, 16px) + (100% - var(--overlay-toolbar-safe-top, 16px) - 80px) / 2);
-  max-height: calc(100% - max(16px, var(--overlay-toolbar-safe-top, 0px)) - 80px);
+  max-height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  max-width: min(370px, calc(100% - 32px));
+  scrollbar-width: thin;
+  width: min(370px, 100%);
   padding: 14px;
-  position: absolute;
-  transform: translate(-50%, -50%);
-  z-index: 18;
 }
 
 .workspace-onboarding-heading {
@@ -1305,16 +1309,17 @@ code {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.workspace-onboarding-actions button {
-  align-items: start;
+.workspace-onboarding-actions > .workspace-control-button {
+  align-items: center;
+  justify-content: flex-start;
   background: var(--surface-canvas);
   border: 1px solid var(--control-border);
   border-radius: 9px;
   color: var(--ink);
   display: flex;
   gap: 8px;
-  min-height: 70px;
-  padding: 10px;
+  min-height: 44px;
+  padding: 12px;
   text-align: left;
 }
 
@@ -1329,7 +1334,7 @@ code {
 }
 
 .workspace-onboarding-actions strong {
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .workspace-onboarding-actions small,
@@ -1346,17 +1351,6 @@ code {
   margin: 0;
 }
 
-@media (max-height: 500px) {
-  .workspace-onboarding {
-    /* Short viewports: center within the free band between the measured
-       overlay toolbar lane and the bottom camera-control reserve. */
-    max-height: calc(100% - max(16px, var(--overlay-toolbar-safe-top, 0px)) - 80px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-    top: calc(max(16px, var(--overlay-toolbar-safe-top, 0px)) + (100% - max(16px, var(--overlay-toolbar-safe-top, 0px)) - 80px) / 2);
-  }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .workspace-onboarding,
@@ -1441,7 +1435,7 @@ code {
   outline-offset: -2px;
 }
 
-.diagram-canvas[data-panning='true']:focus-visible {
+.diagram-canvas[data-pan-dragging='true']:focus-visible {
   outline: none;
 }
 
@@ -1586,15 +1580,13 @@ code {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .workspace-onboarding-lane {
+    inset: max(76px, var(--overlay-toolbar-safe-top, 0px)) 8px 124px;
+    place-items: start;
+  }
+
   .workspace-onboarding {
-    left: 8px;
-    max-height: calc(100% - max(76px, var(--overlay-toolbar-safe-top, 0px)) - 124px);
-    max-width: calc(100% - 16px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
     padding: 12px;
-    top: max(76px, var(--overlay-toolbar-safe-top, 0px));
-    transform: none;
   }
 
   .workspace-onboarding-actions {
@@ -1605,7 +1597,6 @@ code {
     max-height: calc(100% - 84px);
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding-bottom: 4px;
     display: grid;
     left: 24px;
     max-width: none;
@@ -3131,7 +3122,6 @@ code {
     max-height: calc(100% - 84px);
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding-bottom: 4px;
     pointer-events: none;
     touch-action: pan-y;
   }
@@ -3551,12 +3541,51 @@ code {
 
 
 .workspace-control-button.workspace-onboarding-close { min-height: 44px; min-width: 44px; padding: 0; }
-.workspace-onboarding-actions > .workspace-control-button { align-items: center; justify-content: flex-start; min-height: 44px; padding: 12px; text-align: left; }
-.workspace-onboarding-actions strong { font-size: 13px; }
-.workspace-shortcuts-dialog { padding: 20px; pointer-events: auto; }
+
+@container onboarding (height < 320px) {
+  .workspace-onboarding {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    width: min(820px, 100%);
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .workspace-onboarding-heading { grid-area: 1 / 2; }
+  .workspace-onboarding-heading > div,
+  .workspace-onboarding-note,
+  .workspace-onboarding-actions svg { display: none; }
+  .workspace-onboarding-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workspace-onboarding-actions > .workspace-control-button {
+    padding: 4px;
+    justify-content: center;
+    text-align: center;
+  }
+}
+
+@container onboarding (height < 320px) and (width >= 512px) {
+  .workspace-onboarding-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@container onboarding (height < 88px) or ((width < 512px) and (height < 160px)) {
+  .workspace-onboarding { display: none; }
+}
+
+.workspace-shortcuts-backdrop {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+}
+.workspace-shortcuts-backdrop::backdrop { background: transparent; }
+.workspace-shortcuts-dialog { width: min(560px, calc(100vw - 2rem)); padding: 20px; pointer-events: auto; }
 .workspace-shortcuts-dialog h2 { font: 700 14px/1.35 var(--font-sans); }
-.workspace-shortcuts-dialog h3 { font-size: 14px; }
-.workspace-shortcuts-dialog p { font-size: 13px; line-height: 1.4; }
+.workspace-shortcuts-dialog h3 { margin: 14px 0 0; font-size: 14px; }
+.workspace-shortcuts-dialog p { margin: 4px 0 0; font-size: 13px; line-height: 1.4; text-wrap: pretty; }
 .workspace-control-button.canvas-toolbar-button { min-height: 32px; min-width: 32px; padding: 0; }
 .workspace-control-button.overlay-toolbar-button { border-color: transparent; min-height: 44px; min-width: 44px; padding: 0; }
 .overlay-toolbar-inspector[data-sheet='true'] { background: var(--surface-raised); border: 1px solid var(--control-border); border-radius: 12px; padding: 12px; }

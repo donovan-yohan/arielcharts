@@ -20,40 +20,56 @@ describe('OverlayCanvasLayer', () => {
     expect(getPlatformShortcutTitle('Undo Mermaid change', 'Mod+Z')).toBe('Undo Mermaid change — Ctrl+Z');
   });
 
-  it('hands real pointer selection and keyboard ownership to overlay objects while preserving Shift toggle and Escape bubbling', async () => {
+  it.each(['toggle off', 'select all', 'duplicate'])('routes overlay keyboard actions after pointer selection: %s', async (action) => {
     const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
-    const onDuplicateMany = vi.fn(() => ['copy-a', 'copy-b']); const onFitSelection = vi.fn(); const onMoveMany = vi.fn();
+    const onDuplicateMany = vi.fn((ids: readonly string[]) => ids.map((id) => `copy-${id}`)); const onFitSelection = vi.fn(); const onMoveMany = vi.fn();
     const parentKeyDown = vi.fn();
     const callbacks = { onAdd: vi.fn(), onAnchor: vi.fn(), onCopy: vi.fn(), onDelete: vi.fn(), onMove: vi.fn(), onMoveMany, onPaste: vi.fn(), onReorder: vi.fn(), onUndo: vi.fn(), onUpdate: vi.fn(), onEditText: vi.fn(), onDuplicate: vi.fn(() => null), onDuplicateMany, onBeginComposition: vi.fn(), onCommitComposition: vi.fn(), onFitSelection };
     const object = (id: string, metadata = {}, layer?: string): OverlayObjectRecord => ({ id, kind: 'shape.rectangle', version: 1, order_key: id, geometry: { x: id === 'a' ? 10 : 60, y: 20, width: 30, height: 40, rotation: 0 }, style: {}, metadata, payload: {}, body: '', layer });
-    await act(async () => root.render(<div onKeyDown={parentKeyDown}><OverlayCanvasLayer {...callbacks} diagramId="main" readOnly={false} semanticAnchors={new Map()} sessionId="abc123de" tool="select" transform={{ x: 0, y: 0, zoom: 1 }} scene={{ version: 1, diagram_id: 'main', layers: [{ id: 'hidden', name: 'Hidden', order_key: 'z', visible: false, locked: false, export: true }], objects: [object('a'), object('b'), object('locked', { locked: true }), object('hidden', {}, 'hidden')] }} /></div>));
+    const objects = [object('a'), object('b'), object('locked', { locked: true }), object('hidden', {}, 'hidden')];
+    const render = () => root.render(<div onKeyDown={parentKeyDown}><OverlayCanvasLayer {...callbacks} diagramId="main" readOnly={false} semanticAnchors={new Map()} sessionId="abc123de" tool="select" transform={{ x: 0, y: 0, zoom: 1 }} scene={{ version: 1, diagram_id: 'main', layers: [{ id: 'hidden', name: 'Hidden', order_key: 'z', visible: false, locked: false, export: true }], objects: [...objects] }} /></div>);
+    await act(async () => render());
     const owner = host.querySelector<HTMLElement>('[data-testid="overlay-canvas-owner"]')!;
     owner.getBoundingClientRect = () => ({ bottom: 400, height: 400, left: 0, right: 400, top: 0, width: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
     const a = host.querySelector<HTMLElement>('[data-testid="overlay-object-a"]')!; const b = host.querySelector<HTMLElement>('[data-testid="overlay-object-b"]')!;
     a.setPointerCapture = vi.fn(); b.setPointerCapture = vi.fn();
-    const pointer = (shiftKey = false) => Object.assign(new MouseEvent('pointerdown', { bubbles: true, button: 0, cancelable: true, clientX: 30, clientY: 40, shiftKey }), { pointerId: shiftKey ? 2 : 1 });
-
-    await act(async () => a.dispatchEvent(pointer()));
+    const select = (target: HTMLElement, shiftKey = false) => act(async () => {
+      for (const type of ['pointerdown', 'pointerup', 'click']) {
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, cancelable: true, clientX: 30, clientY: 40, shiftKey }));
+      }
+    });
+    const press = (key: string, options: KeyboardEventInit = {}) => act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, ...options }));
+    });
+    await select(a);
     expect(document.activeElement).toBe(a); expect(owner.contains(document.activeElement)).toBe(true);
-    await act(async () => b.dispatchEvent(pointer(true)));
+    await select(b, true);
     expect(document.activeElement).toBe(b); expect(owner.contains(document.activeElement)).toBe(true);
-    await act(async () => b.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowRight' })));
-    expect(onMoveMany).toHaveBeenCalledWith(['a', 'b'], 1, 0);
-
-    await act(async () => b.dispatchEvent(pointer(true)));
-    expect(a.getAttribute('data-selected')).toBe('true'); expect(b.getAttribute('data-selected')).toBeNull();
-    await act(async () => b.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Backspace' })));
-    expect(callbacks.onDelete).toHaveBeenLastCalledWith(['a']);
-    await act(async () => b.dispatchEvent(pointer(true)));
-    await act(async () => b.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, code: 'Digit2', key: '@', shiftKey: true })));
-    expect(onFitSelection).toHaveBeenCalledWith(expect.objectContaining({ x: 10, y: 20, width: 80, height: 40 }));
-    await act(async () => b.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, key: 'd' })));
-    expect(onDuplicateMany).toHaveBeenCalledWith(['a', 'b']);
-    await act(async () => b.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, key: 'a' })));
-    await act(async () => b.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Backspace' })));
-    expect(callbacks.onDelete).toHaveBeenLastCalledWith(['a', 'b']);
-    await act(async () => b.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })));
-    expect(parentKeyDown).toHaveBeenCalled(); expect(host.querySelector('[data-selected="true"]')).toBeNull();
+    if (action === 'toggle off') {
+      await select(b, true);
+      expect(a.getAttribute('data-selected')).toBe('true'); expect(b.getAttribute('data-selected')).toBeNull();
+      await press('Backspace');
+      expect(callbacks.onDelete).toHaveBeenCalledWith(['a']);
+    } else if (action === 'select all') {
+      await press('ArrowRight');
+      expect(onMoveMany).toHaveBeenCalledWith(['a', 'b'], 1, 0);
+      parentKeyDown.mockClear();
+      await press('Escape');
+      expect(parentKeyDown).toHaveBeenCalledWith(expect.objectContaining({ key: 'Escape', defaultPrevented: false }));
+      expect(host.querySelector('[data-selected="true"]')).toBeNull();
+      await press('a', { ctrlKey: true });
+      expect([...host.querySelectorAll('[data-selected="true"]')]).toEqual([a, b]);
+      await press('Backspace');
+      expect(callbacks.onDelete).toHaveBeenCalledWith(['a', 'b']);
+    } else {
+      await press('@', { code: 'Digit2', shiftKey: true });
+      expect(onFitSelection).toHaveBeenCalledWith(expect.objectContaining({ x: 10, y: 20, width: 80, height: 40 }));
+      await press('d', { ctrlKey: true });
+      expect(onDuplicateMany).toHaveBeenCalledWith(['a', 'b']);
+      objects.push(object('copy-a'), object('copy-b'));
+      await act(async () => render());
+      expect([...host.querySelectorAll('[data-selected="true"]')].map((item) => item.getAttribute('data-testid'))).toEqual(['overlay-object-copy-a', 'overlay-object-copy-b']);
+    }
     await act(async () => root.unmount());
   });
 
@@ -65,6 +81,7 @@ describe('OverlayCanvasLayer', () => {
     await act(async () => root.render(<OverlayCanvasLayer {...callbacks} diagramId="main" readOnly={false} semanticAnchors={new Map()} sessionId="abc123de" tool="rectangle" transform={{ x: 0, y: 0, zoom: 1 }} scene={{ version: 1, diagram_id: 'main', objects: [object('a'), object('b')] }} />));
     const owner = host.querySelector<HTMLElement>('[data-testid="overlay-canvas-owner"]')!;
     await act(async () => owner.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, key: 'a' })));
+    expect([...host.querySelectorAll('[data-selected="true"]')].map((item) => item.getAttribute('data-testid'))).toEqual(['overlay-object-a', 'overlay-object-b']);
     await act(async () => owner.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, key: 'd' })));
     expect(onDuplicate).toHaveBeenCalledTimes(2);
     await act(async () => root.unmount());
@@ -81,13 +98,16 @@ describe('OverlayCanvasLayer', () => {
     await act(async () => object.click());
     expect(object.getAttribute('data-selected')).toBe('true');
     await act(async () => owner.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })));
-    expect(parentKeyDown).toHaveBeenCalled();
+    expect(parentKeyDown).toHaveBeenCalledWith(expect.objectContaining({ key: 'Escape', defaultPrevented: false }));
     expect(object.getAttribute('data-selected')).toBeNull();
     expect(onToolChange).toHaveBeenCalledTimes(1);
+    expect(onToolChange).toHaveBeenCalledWith('select');
     await act(async () => object.click());
     await act(async () => owner.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'v' })));
     expect(object.getAttribute('data-selected')).toBeNull();
     expect(onToolChange).toHaveBeenCalledTimes(2);
+    expect(onToolChange).toHaveBeenLastCalledWith('select');
+    expect(parentKeyDown).toHaveBeenCalledTimes(1);
     await act(async () => root.unmount());
   });
 
@@ -135,7 +155,7 @@ describe('OverlayCanvasLayer', () => {
 
   it('keeps textarea Escape and composing keys out of parent canvas history', async () => {
     const host = document.createElement('div'); document.body.append(host); const root = createRoot(host); const parentKeyDown = vi.fn();
-    const callbacks = { onAdd: vi.fn(), onAnchor: vi.fn(), onCopy: vi.fn(), onDelete: vi.fn(), onMove: vi.fn(), onPaste: vi.fn(), onReorder: vi.fn(), onUndo: vi.fn(), onUpdate: vi.fn(), onEditText: vi.fn(), onDuplicate: vi.fn(() => null), onBeginComposition: vi.fn(), onCommitComposition: vi.fn() };
+    const callbacks = { onAdd: vi.fn(), onAnchor: vi.fn(), onCopy: vi.fn(), onDelete: vi.fn(), onMove: vi.fn(), onPaste: vi.fn(), onReorder: vi.fn(), onUndo: vi.fn(), onToolChange: vi.fn(), onUpdate: vi.fn(), onEditText: vi.fn(), onDuplicate: vi.fn(() => null), onBeginComposition: vi.fn(), onCommitComposition: vi.fn() };
     const shape: OverlayObjectRecord = { id: 'shape', kind: 'shape.rectangle', version: 1, order_key: 'a', geometry: { x: 1, y: 2, width: 100, height: 60, rotation: 0 }, style: {}, metadata: {}, payload: {}, body: 'Text' };
     await act(async () => root.render(<div onKeyDown={parentKeyDown}><OverlayCanvasLayer {...callbacks} diagramId="main" readOnly={false} semanticAnchors={new Map()} sessionId="abc123de" tool="select" transform={{ x: 0, y: 0, zoom: 1 }} scene={{ version: 1, diagram_id: 'main', objects: [shape] }} /></div>));
     const object = host.querySelector<HTMLElement>('[data-testid="overlay-object-shape"]')!;
@@ -145,9 +165,19 @@ describe('OverlayCanvasLayer', () => {
     parentKeyDown.mockClear();
     await act(async () => textarea.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })));
     expect(parentKeyDown).not.toHaveBeenCalled(); expect(callbacks.onUndo).not.toHaveBeenCalled(); expect(object.querySelector('textarea')).toBeNull();
-    const composing = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, isComposing: true, key: 'h' });
-    await act(async () => object.dispatchEvent(composing));
+    const send = (key: string, isComposing: boolean) => act(async () => {
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: key === 'z', isComposing, key });
+      object.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(!isComposing);
+    });
+    await send('h', true);
+    await send('z', true);
+    expect(callbacks.onToolChange).not.toHaveBeenCalled();
     expect(callbacks.onUndo).not.toHaveBeenCalled();
+    await send('z', false);
+    await send('h', false);
+    expect(callbacks.onUndo).toHaveBeenCalledTimes(1);
+    expect(callbacks.onToolChange).toHaveBeenCalledWith('hand');
     await act(async () => root.unmount());
   });
 
@@ -833,7 +863,16 @@ describe('OverlayCanvasLayer', () => {
   it('owns overlay undo and select shortcuts outside text editing', async () => {
     const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
     const callbacks = { onAdd: vi.fn(), onAnchor: vi.fn(), onCopy: vi.fn(), onDelete: vi.fn(), onMove: vi.fn(), onPaste: vi.fn(), onReorder: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn(), onToolChange: vi.fn(), onUpdate: vi.fn(), onEditText: vi.fn(), onDuplicate: vi.fn(), onBeginComposition: vi.fn(), onCommitComposition: vi.fn() };
-    await act(async () => root.render(<OverlayCanvasLayer {...callbacks} diagramId="main" sessionId="abc123de" readOnly={false} semanticAnchors={new Map()} transform={{ x: 0, y: 0, zoom: 1 }} scene={{ version: 1, diagram_id: 'main', objects: [{ id: 'note', kind: 'annotation.text', version: 1, order_key: 'a', geometry: { x: 0, y: 0, width: 80, height: 40, rotation: 0 }, style: {}, metadata: {}, payload: {}, body: 'note' }] }} />));
+    function ControlledOverlay() {
+      const [tool, setTool] = React.useState<CanvasTool>('select');
+      return <OverlayCanvasLayer
+        {...callbacks} diagramId="main" sessionId="abc123de" readOnly={false} semanticAnchors={new Map()}
+        tool={tool} onToolChange={(next) => { callbacks.onToolChange(next); setTool(next); }}
+        transform={{ x: 0, y: 0, zoom: 1 }}
+        scene={{ version: 1, diagram_id: 'main', objects: [{ id: 'note', kind: 'annotation.text', version: 1, order_key: 'a', geometry: { x: 0, y: 0, width: 80, height: 40, rotation: 0 }, style: {}, metadata: {}, payload: {}, body: 'note' }] }}
+      />;
+    }
+    await act(async () => root.render(<ControlledOverlay />));
     const controls = document.body.querySelector<HTMLElement>('[data-testid="overlay-controls-owner"]')!;
     const send = (key: string, options: KeyboardEventInit = {}) => controls.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, ...options }));
     await act(async () => { send('z', { ctrlKey: true }); send('z', { metaKey: true, shiftKey: true }); send('y', { ctrlKey: true }); });
@@ -841,8 +880,11 @@ describe('OverlayCanvasLayer', () => {
     await act(async () => (document.body.querySelector('[aria-label="More canvas tools"]') as HTMLButtonElement).click());
     await act(async () => (document.body.querySelector('[aria-label="Pen"]') as HTMLButtonElement).click());
     expect(callbacks.onToolChange).toHaveBeenCalledWith('pen');
+    expect(host.querySelector('[aria-label="pen drawing surface"]')).not.toBeNull();
     await act(async () => { send('v'); });
     expect(callbacks.onToolChange).toHaveBeenLastCalledWith('select');
+    expect(host.querySelector('[data-testid="ink-drawing-surface"]')).toBeNull();
+    expect(controls.querySelector('[aria-label="Select tool"]')?.getAttribute('aria-pressed')).toBe('true');
     await act(async () => (host.querySelector('[data-testid="overlay-object-note"]') as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
     const editor = host.querySelector('textarea')!;
     await act(async () => editor.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'z', ctrlKey: true })));

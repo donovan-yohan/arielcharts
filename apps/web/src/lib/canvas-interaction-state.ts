@@ -82,9 +82,12 @@ export function getCanvasToolShortcutLabel(tool: CanvasTool): string {
   return entry?.[0].toUpperCase() ?? '';
 }
 
-export function getCanvasToolShortcutSummary(exclude: readonly CanvasTool[] = []): string {
-  return (Object.entries(CANVAS_TOOL_SHORTCUTS) as Array<[string, CanvasTool]>)
-    .filter(([, tool]) => !exclude.includes(tool))
+export function getCanvasToolShortcutSummary(scope: 'canvas' | 'flowchart' | 'overlay'): string {
+  return Object.entries(CANVAS_TOOL_SHORTCUTS)
+    .filter(([, tool]) => {
+      if (tool === 'connect') return scope === 'flowchart';
+      return isOverlayPointerTool(tool) ? scope === 'overlay' : scope === 'canvas';
+    })
     .map(([key, tool]) => `${key.toUpperCase()} ${CANVAS_TOOL_SHORTCUT_LABELS[tool] ?? tool}`)
     .join(' · ');
 }

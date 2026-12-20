@@ -4355,6 +4355,21 @@ async function expectFlowchartKeyboardEditing(page: Page): Promise<void> {
   await closeFlyout(page, 'source');
 }
 
+async function expectHandTouchPan(page: Page, target: Locator, label: string): Promise<void> {
+  const before = await waitForStableCanvasTransform(page, label);
+  await assertHitTarget(page, target, label);
+  const box = await target.boundingBox();
+  assert(box, `${label} has no bounds.`);
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await dispatchTouchDragBetween(page, from, { x: from.x + 40, y: from.y + 24 });
+  await waitForCameraChange(page, before, label);
+  const start = parseCameraTransform(before, label);
+  const end = parseCameraTransform(await waitForStableCanvasTransform(page, label), label);
+  expect(end.zoom).toBe(start.zoom);
+  expect(end.panX).toBeGreaterThan(start.panX);
+  expect(end.panY).toBeGreaterThan(start.panY);
+}
+
 async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<void> {
   const node = page.locator('.react-flow__node').first();
   const nodeSurface = node.locator('.mermaid-flow-node').first();
@@ -4449,6 +4464,13 @@ async function expectHandToolDoesNotActivateFlowTargets(page: Page): Promise<voi
   await waitForCameraChange(page, headerCamera, 'Hand drag on a section');
   expect(await positions()).toEqual(beforeHeaderDrag);
   await expect(section).toHaveAttribute('data-selected', 'false');
+  await expectHandTouchPan(page, header, 'Hand touch drag on a section header');
+  expect(await positions()).toEqual(beforeHeaderDrag);
+  await expect(section).toHaveAttribute('data-selected', 'false');
+  await expectHandTouchPan(page, nodeSurface, 'Hand touch drag on a node');
+  expect(await positions()).toEqual(beforeHeaderDrag);
+  await expect(page.locator('.react-flow__node.selected')).toHaveCount(0);
+  expect(await canonicalSource(page)).toBe(sourceBeforeHeaderGestures);
   await ensureOverlaySecondaryRail(page);
   await verifiedClick(page, page.getByRole('button', { name: 'Select tool', exact: true }), 'leave Hand after flow-node click');
   await replaceSource(page, FLOWCHART_FIXTURE);
@@ -7517,6 +7539,10 @@ async function allowedCanvasGesturePoints(
 async function dispatchTouchDrag(page: Page, label: string): Promise<void> {
   const [from, to] = await allowedCanvasGesturePoints(page, `${label} pan`, 2, 48);
   assert(from && to, `${label} pan did not resolve two blank canvas points.`);
+  await dispatchTouchDragBetween(page, from, to);
+}
+
+async function dispatchTouchDragBetween(page: Page, from: CanvasGesturePoint, to: CanvasGesturePoint): Promise<void> {
   const session = await page.context().newCDPSession(page);
   const point = (x: number, y: number) => ({ force: 1, id: 1, radiusX: 1, radiusY: 1, x, y });
   try {

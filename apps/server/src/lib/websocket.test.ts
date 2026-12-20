@@ -153,6 +153,18 @@ async function openClient(port: number, sessionId: string, cookie: string, doc =
     },
   });
 
+  let markSynced!: () => void;
+  const synced = new Promise<void>((resolve, reject) => {
+    const closed = (code: number) => reject(new Error(`Socket closed before initial sync (${code}).`));
+    socket.once('error', reject);
+    socket.once('close', closed);
+    markSynced = () => {
+      socket.off('error', reject);
+      socket.off('close', closed);
+      resolve();
+    };
+  });
+  socket.once('close', () => awareness.destroy());
   socket.on('message', (message: RawData) => {
     const decoderInstance = decoding.createDecoder(toUint8Array(message));
     const messageType = decoding.readVarUint(decoderInstance);
@@ -161,7 +173,8 @@ async function openClient(port: number, sessionId: string, cookie: string, doc =
       documentMessageCount += 1;
       const encoderInstance = encoding.createEncoder();
       encoding.writeVarUint(encoderInstance, MESSAGE_TYPE_SYNC);
-      syncProtocol.readSyncMessage(decoderInstance, encoderInstance, doc, socket);
+      const kind = syncProtocol.readSyncMessage(decoderInstance, encoderInstance, doc, socket);
+      if (kind === syncProtocol.messageYjsSyncStep2) markSynced();
 
       if (encoding.length(encoderInstance) > 1 && socket.readyState === WebSocket.OPEN) {
         socket.send(Buffer.from(encoding.toUint8Array(encoderInstance)));
@@ -175,13 +188,12 @@ async function openClient(port: number, sessionId: string, cookie: string, doc =
     }
   });
 
-  await new Promise<void>((resolve, reject) => {
-    socket.once('open', () => resolve());
-    socket.once('error', reject);
+  socket.once('open', () => {
+    socket.send(Buffer.from(encodeSyncMessage((encoderInstance) => {
+      syncProtocol.writeSyncStep1(encoderInstance, doc);
+    })));
   });
-  socket.send(Buffer.from(encodeSyncMessage((encoderInstance) => {
-    syncProtocol.writeSyncStep1(encoderInstance, doc);
-  })));
+  await synced;
 
   return {
     get awarenessMessageCount() {
@@ -247,7 +259,7 @@ describe('SessionWebSocketServer', () => {
     app = createApp(env);
 
     await new Promise<void>((resolve) => {
-      app.server.listen(0, resolve);
+      app.server.listen(0, '127.0.0.1', resolve);
     });
 
     port = (app.server.address() as AddressInfo).port;
@@ -453,15 +465,25 @@ describe('SessionWebSocketServer', () => {
     await peer.close();
   });
 
-  it('rejects schema-invalid SyncStep2 before live state, peer fan-out, or persistence', async () => {
-    const sessionId = 'abc123de';
+  async function openAdmissionPair(sessionId: string) {
+    const persist = vi.spyOn(app.manager, 'persistSession');
     const attacker = await openClient(port, sessionId, roomCookie);
     const peer = await openClient(port, sessionId, roomCookie);
+    // Each client also answers the server's Step1. Those legitimate writes
+    // must finish before we measure whether a rejected frame caused a write.
+    await waitFor(() => expect(persist.mock.settledResults.map((result) => result.type))
+      .toEqual(['fulfilled', 'fulfilled']));
+    persist.mockClear();
+    return { attacker, peer, persist };
+  }
+
+  it('rejects schema-invalid SyncStep2 before live state, peer fan-out, or persistence', async () => {
+    const sessionId = 'abc123de';
+    const { attacker, peer, persist } = await openAdmissionPair(sessionId);
     await waitFor(() => expect(readMermaidText(peer.doc)).toBe(''));
     const session = await app.manager.getOrCreateSession(sessionId);
     const before = Buffer.from(Y.encodeStateAsUpdate(session.doc));
     const peerMessagesBefore = peer.documentMessageCount;
-    const persist = vi.spyOn(app.manager, 'persistSession');
     const invalid = new Y.Doc();
     Y.applyUpdate(invalid, Y.encodeStateAsUpdate(attacker.doc));
     invalid.getMap('presence').set('invalid', { name: 'invalid', color: '#111111', type: 'robot' });
@@ -487,13 +509,10 @@ describe('SessionWebSocketServer', () => {
 
   it('rejects unbounded ink geometry before live state, peer fan-out, or persistence', async () => {
     const sessionId = 'abc123de';
-    const attacker = await openClient(port, sessionId, roomCookie);
-    const peer = await openClient(port, sessionId, roomCookie);
+    const { attacker, peer, persist } = await openAdmissionPair(sessionId);
     const session = await app.manager.getOrCreateSession(sessionId);
-    await new Promise((resolve) => setTimeout(resolve, 75));
     const before = Buffer.from(Y.encodeStateAsUpdate(session.doc));
     const peerMessagesBefore = peer.documentMessageCount;
-    const persist = vi.spyOn(app.manager, 'persistSession');
     const invalid = new Y.Doc(); Y.applyUpdate(invalid, Y.encodeStateAsUpdate(attacker.doc));
     const scene = new Y.Map<unknown>(); const objects = new Y.Map<unknown>(); const ink = new Y.Map<unknown>();
     scene.set('version', 1); scene.set('objects', objects);
@@ -977,12 +996,38 @@ describe('SessionWebSocketServer', () => {
     await observer.close();
   });
 
+  it('only exposes an observer for live fan-out after it joins the session', async () => {
+    const session = await app.manager.requireSession('abc123de');
+    let resume!: () => void;
+    let markBlocked!: () => void;
+    const gate = new Promise<void>((resolve) => { resume = resolve; });
+    const blocked = new Promise<void>((resolve) => { markBlocked = resolve; });
+    const lookup = vi.spyOn(app.manager, 'requireSession').mockImplementation(async () => {
+      // Both the upgrade and the first sync request can register this socket.
+      if (lookup.mock.calls.length === 2) markBlocked();
+      await gate;
+      return session;
+    });
+    const connecting = openClient(port, 'abc123de', roomCookie);
+    try {
+      const first = await Promise.race([blocked.then(() => 'blocked'), connecting.then(() => 'ready')]);
+      expect(first).toBe('blocked');
+      expect(session.sockets.size).toBe(0);
+    } finally {
+      lookup.mockRestore();
+      resume();
+      const observer = await connecting;
+      await observer.close();
+    }
+  });
+
   it('admits the legitimate ten-second laser cadence with stop and collaboration headroom', async () => {
     const sessionId = 'abc123de';
     const sender = await openClient(port, sessionId, roomCookie);
     const observer = await openClient(port, sessionId, roomCookie);
     const participant = { name: 'Sustained laser', color: '#ff3366', type: 'human' };
     const session = await app.manager.getOrCreateSession(sessionId);
+    const before = observer.awarenessMessageCount;
     for (let sequence = 1; sequence <= 80; sequence += 1) {
       sender.sendAwareness([{
         clientId: 418,
@@ -1006,7 +1051,7 @@ describe('SessionWebSocketServer', () => {
         user: participant,
         canvas: { diagram_id: 'main', laser: { active: false, sequence: 81 } },
       });
-      expect(observer.awarenessMessageCount).toBeGreaterThanOrEqual(81);
+      expect(observer.awarenessMessageCount - before).toBeGreaterThanOrEqual(81);
     });
     expect(sender.socket.readyState).toBe(WebSocket.OPEN);
     await sender.close();

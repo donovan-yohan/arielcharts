@@ -6084,15 +6084,35 @@ async function expectResponsiveControls(page: Page, label: string, diagramName: 
     await page.touchscreen.tap(closePoint.x, closePoint.y);
     await expect(closeInspector).toHaveAttribute('aria-expanded', 'false');
     await expect(inspectorPanel).toHaveCount(0);
+    if (label === 'mobile-320') {
+      const zoomOut = page.getByRole('button', { name: 'Zoom out', exact: true });
+      let camera = await waitForStableCanvasTransform(page, label);
+      for (let i = 0; i < 40 && parseCameraTransform(camera, label).zoom > 0.1; i += 1) {
+        await verifiedClick(page, zoomOut, `${label} zoom out before annotating`);
+        camera = await waitForStableCanvasTransform(page, label);
+      }
+      expect(parseCameraTransform(camera, label).zoom).toBe(0.1);
+    }
     await createOverlayAt(page, 'Text');
-    await expect(page.locator('[data-testid^="overlay-object-"]')).toHaveCount(objectCount + 1);
+    const objects = page.locator('[data-testid^="overlay-object-"]');
+    await expect(objects).toHaveCount(objectCount + 1);
+    const object = objects.last();
+    const editor = object.locator('textarea');
+    if (label === 'mobile-320') {
+      await expect(editor).toBeFocused();
+      await assertTouchTarget(page, editor, `${label} new text above the drawing surface`);
+      await editor.tap();
+      await expect(objects).toHaveCount(objectCount + 1);
+      await expect(editor).toBeFocused();
+      await editor.fill('Small annotation');
+      await editor.press('Escape');
+    }
     // Text is disclosed in the annotate rail now, so the rail has to be closed
     // again before this scenario measures the collapsed toolbar.
     await collapseOverlaySecondaryRail(page);
     const selectTool = page.getByRole('button', { name: 'Select tool', exact: true });
     await verifiedClick(page, selectTool, `${label} return to Select before choosing overlay`);
     await expect(selectTool).toHaveAttribute('aria-pressed', 'true');
-    const object = page.locator('[data-testid^="overlay-object-"]').last();
     await verifiedClick(page, object, `${label} select the created text at its exposed center`);
     await expect.poll(async () => object.evaluate((element) => getComputedStyle(element).borderTopWidth), {
       message: `${label} trusted overlay click did not apply the selected border.`,
@@ -6104,13 +6124,21 @@ async function expectResponsiveControls(page: Page, label: string, diagramName: 
       for (const handle of await handles.all()) {
         await assertTouchTarget(page, handle, `${label} ${await handle.getAttribute('aria-label')}`);
       }
+      const savedBox = await object.boundingBox();
+      const camera = await waitForStableCanvasTransform(page, label);
       await object.press('Enter');
-      const editor = object.locator('textarea');
       await expect(editor).toBeFocused();
       await expect(handles).toHaveCount(0);
-      await assertHitTarget(page, editor, `${label} editable text center`);
+      await assertTouchTarget(page, editor, `${label} editable text center`);
+      await editor.tap();
+      await expect(editor).toBeFocused();
+      await expect(editor).toHaveValue('Small annotation');
+      await editor.fill('Reopened');
       await editor.press('Escape');
       await expect(handles).toHaveCount(9);
+      await expect(object).toHaveText('Reopened');
+      expect(await object.boundingBox()).toEqual(savedBox);
+      expect(await waitForStableCanvasTransform(page, label)).toBe(camera);
     }
     if (label === 'mobile-landscape') {
       const context = page.getByTestId('overlay-toolbar-context');
@@ -6192,6 +6220,7 @@ async function expectResponsiveControls(page: Page, label: string, diagramName: 
     await deleteOverlay.scrollIntoViewIfNeeded();
     await verifiedClick(page, deleteOverlay, `${label} delete mobile overlay fixture`);
     await expect(page.locator('[data-testid^="overlay-object-"]')).toHaveCount(objectCount);
+    if (label === 'mobile-320') await triggerCanvasFit(page, `${label} restore Fit after annotation`);
     await assertHitTarget(page, page.getByTestId('create-diagram-tab'), `${label} tab action beside inline toolbar`);
     await assertHitTarget(page, page.getByTestId(SETTINGS_TRIGGER_TEST_ID), `${label} semantic topbar action beside inline toolbar`);
     await assertHitTarget(page, page.getByRole('button', { name: 'Zoom out', exact: true }), `${label} bottom toolbar action beside inline toolbar`);
